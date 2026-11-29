@@ -444,6 +444,25 @@ test('block/unblock toggle the blocked preference and profile shows it', async (
   assert.equal(ctx.db.getPreference('user-1').blocked, false);
 });
 
+test('block snapshots the received cursor so only items sent from now on are DM\'d', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
+  const logDir = realAp.multiworldDir(ctx.config, ctx.db.getMultiworld('g'));
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, 'server.log'), [
+    '[MultiServer at 2026-01-02 03:04:05,678]: (Team #1) Bob sent Map Bombs to Alice (Tile 3)',
+    '[MultiServer at 2026-01-02 03:05:00,000]: (Team #1) Bob sent Key to Alice (Tile 4)',
+    '[MultiServer at 2026-01-02 03:06:00,000]: (Team #1) Alice sent Potion to Bob (Tile 9)',
+    '',
+  ].join('\n'));
+  const out = await handleCommand('block', ctx);
+  assert.match(out, /from now on/);
+  assert.equal(ctx.db.getPreference('user-1').blocked, true);
+  // everything already sent to Alice is marked seen (sends BY Alice don't count)
+  assert.equal(ctx.db.getPreference('user-1').lastReceivedIndex.g, 2);
+});
+
 test('players shows the blocked marker for blocked users', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('u1', { slot: 'Alice', game: 'ChecksFinder' });
