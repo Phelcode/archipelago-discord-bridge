@@ -750,7 +750,21 @@ const handlers = {
 
   async block(ctx) {
     ctx.db.setPreference(ctx.userId, 'blocked', true);
-    return '✅ You are now marked **blocked**: while blocked, you get a DM whenever someone sends you an item. `/unblock` to turn it off.';
+    // Only DM for items sent from now on: mark everything received so far as
+    // seen in every running multiworld, so the watcher doesn't replay old sends.
+    const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot);
+    if (mySlots.length) {
+      const prefs = ctx.db.getPreference(ctx.userId);
+      const lastReceivedIndex = { ...(prefs.lastReceivedIndex || {}) };
+      for (const mw of ctx.db.listMultiworlds()) {
+        if (mw.status !== 'running' || !userIdsOf(mw).includes(ctx.userId)) continue;
+        const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
+        const count = ctx.ap.parseItemSends(logFile).filter((s) => mySlots.includes(s.receiver)).length;
+        lastReceivedIndex[mw.name] = Math.max(lastReceivedIndex[mw.name] || 0, count);
+      }
+      ctx.db.setPreference(ctx.userId, 'lastReceivedIndex', lastReceivedIndex);
+    }
+    return '✅ You are now marked **blocked**: you get a DM only for items sent to you from now on (nothing already received is re-sent). `/unblock` to turn it off.';
   },
 
   async unblock(ctx) {

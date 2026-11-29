@@ -5,9 +5,9 @@ import { userIdsOf } from './store.js';
 // Watches running games by tailing each game's MultiServer log — every item
 // send is logged as "[MultiServer at <time>]: (Team #N) <sender> sent <item>
 // to <receiver> (<location>)". No websocket connections, so no join/leave
-// notices in mw. DMs blocked players when new items are sent to them and
-// advances only the recipient's last-received index (keeps /received
-// scope:new accurate).
+// notices in mw. DMs blocked players only for items sent after their
+// last-received cursor (the same list /received shows and advances), so
+// blocking never replays old sends.
 export async function pollRunningMultiworlds(config, db, apImpl, notify) {
   for (const mw of db.listMultiworlds()) {
     if (mw.status !== 'running' || !apImpl.isServerProcessAlive(mw)) continue;
@@ -23,25 +23,29 @@ export async function pollRunningMultiworlds(config, db, apImpl, notify) {
     } catch {
       continue;
     }
-    let offset = mw.logOffset || 0;
-    if (offset > text.length) offset = 0; // log truncated (server restarted)
-    const chunk = text.slice(offset);
-    const lastNl = chunk.lastIndexOf('\n');
+    const lastNl = text.lastIndexOf('\n');
     if (lastNl < 0) continue;
-    const complete = chunk.slice(0, lastNl + 1);
-    mw.logOffset = offset + lastNl + 1;
+    const complete = text.slice(0, lastNl + 1); // ignore a partially written last line
+    mw.logOffset = lastNl + 1;
     db.setMultiworld(mw.name, mw);
 
-    const bySlot = new Map(blocked.flatMap((x) => x.slots.map((slot) => [slot, x.id])));
-    for (const s of apImpl.parseItemSendsText(complete)) {
-      const userId = bySlot.get(s.receiver);
-      if (!userId) continue;
-      const prefs = db.getPreference(userId);
-      const seen = prefs.lastReceivedIndex?.[mw.name] || 0;
-      db.setPreference(userId, 'lastReceivedIndex', { ...(prefs.lastReceivedIndex || {}), [mw.name]: seen + 1 });
-      await notify(userId, `🔔 You are marked blocked — **${s.sender}** sent you **${s.item}** (found at ${s.location}) in multiworld **${mw.name}**${s.at ? ` — ${s.at}` : ''}.`).catch((err) => {
-        console.error(`[watch] could not DM ${userId}: ${err.message}`);
-      });
+    // lastReceivedIndex is a per-user cursor into the full list of sends to
+    // that user's slots; only sends past the cursor are DM'd. The log offset
+    // alone can't express this (it only advances while someone is blocked),
+    // so the whole log is re-parsed and filtered per user.
+    const sends = apImpl.parseItemSendsText(complete);
+    for (const { id, slots } of blocked) {
+      const mine = sends.filter((s) => slots.includes(s.receiver));
+      const prefs = db.getPreference(id);
+      const seen = Math.min(prefs.lastReceivedIndex?.[mw.name] || 0, mine.length);
+      for (const s of mine.slice(seen)) {
+        await notify(id, `\ud83d\udd14 You are marked blocked — **${s.sender}** sent you **${s.item}** (found at ${s.location}) in multiworld **${mw.name}**${s.at ? ` — ${s.at}` : ''}.`).catch((err) => {
+          console.error(`[watch] could not DM ${id}: ${err.message}`);
+        });
+      }
+      if ((prefs.lastReceivedIndex?.[mw.name] || 0) !== mine.length) {
+        db.setPreference(id, 'lastReceivedIndex', { ...(prefs.lastReceivedIndex || {}), [mw.name]: mine.length });
+      }
     }
   }
 }

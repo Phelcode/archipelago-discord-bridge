@@ -234,23 +234,35 @@ async def run_probe(sc: SlotConns, mode, want_slot, timeout, only=None, known_sl
 
 
 def build_output(sc, games, results, mode, want_slot, package):
+    def lookup(kind, game, code):
+        # IDs are per-game; the generic "Archipelago" IDs (<= 0) are valid in
+        # every game, so check that package too (same as the AP client does).
+        for g in (game, "Archipelago"):
+            names = (package or {}).get(g, {}).get(kind, {})
+            for name, cid in names.items():
+                if cid == code:
+                    return name
+        return str(code)
+
     def loc_name(game, loc_id):
-        game_pkg = (package or {}).get(game, {})
-        names = game_pkg.get("location_name_to_id", {})
-        for name, lid in names.items():
-            if lid == loc_id:
-                return name
-        return str(loc_id)
+        return lookup("location_name_to_id", game, loc_id)
 
     def item_name(game, item_id):
-        game_pkg = (package or {}).get(game, {})
-        names = game_pkg.get("item_name_to_id", {})
-        for name, iid in names.items():
-            if iid == item_id:
-                return name
-        return str(item_id)
+        return lookup("item_name_to_id", game, item_id)
 
     slot_names = {s: r["name"] for s, r in results.items()}
+    slot_games = {s: r["game"] for s, r in results.items()}
+    # Item and location IDs are per-game, so each ID must be resolved against
+    # the game of the slot it belongs to (same convention as the AP client):
+    # a hint's location is in the finding player's world, its item belongs to
+    # the receiving player, and a received item's location is in the sender's
+    # world. Resolving against the wrong game yields a wrong name or a raw ID.
+    def hint_loc_name(hint, fallback_game):
+        return loc_name(slot_games.get(hint.get("finding_player"), fallback_game), hint.get("location"))
+
+    def hint_item_name(hint, fallback_game):
+        return item_name(slot_games.get(hint.get("receiving_player"), fallback_game), hint.get("item"))
+
     out = {
         "room": {
             "seed_name": sc.room.get("seed_name"),
@@ -280,9 +292,9 @@ def build_output(sc, games, results, mode, want_slot, package):
             "receiving_player": h.get("receiving_player"),
             "finding_player": h.get("finding_player"),
             "finding_player_name": slot_names.get(h.get("finding_player"), str(h.get("finding_player"))),
-            "location": loc_name(game, h.get("location")),
+            "location": hint_loc_name(h, game),
             "location_id": h.get("location"),
-            "item": item_name(game, h.get("item")),
+            "item": hint_item_name(h, game),
             "item_id": h.get("item"),
             "found": bool(h.get("found")),
             "status": h.get("status"),
@@ -292,7 +304,7 @@ def build_output(sc, games, results, mode, want_slot, package):
             "item_id": it.get("item"),
             "item": item_name(game, it.get("item")),
             "location_id": it.get("location"),
-            "location": loc_name(game, it.get("location")),
+            "location": loc_name(slot_games.get(it.get("player"), game), it.get("location")),
             "sender_slot": it.get("player"),
             "sender_name": slot_names.get(it.get("player"), str(it.get("player"))),
             "flags": it.get("flags", 0),

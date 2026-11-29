@@ -91,6 +91,35 @@ test('games with no blocked players are not even read; non-running/dead games sk
   assert.equal(db.getMultiworld('g').logOffset, before);
 });
 
+test('blocked users are not DM\'d for sends already past their last-received cursor (no replay on block)', async () => {
+  const { config, db } = makeEnv();
+  db.setPlayer('u1', { slot: 'Alice', game: 'G' });
+  db.setPlayer('u2', { slot: 'Bob', game: 'G' });
+  db.setPreference('u1', 'blocked', true);
+  db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['u1', 'u2'] });
+  writeLog(config, db.getMultiworld('g'), [SEND_ALICE, SEND_ALICE_2, SEND_BOB]);
+  // the user already saw the first send (last /received or /block snapshot)
+  db.setPreference('u1', 'lastReceivedIndex', { g: 1 });
+  const ap = apStub();
+  const dms = [];
+  await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
+  assert.equal(dms.length, 1); // only the second send to Alice is new
+  assert.match(dms[0][1], /Progressive Sword/);
+  assert.equal(db.getPreference('u1').lastReceivedIndex.g, 2);
+
+  // a stale logOffset (nobody was blocked while the log grew) must not replay
+  // old sends either: the per-user cursor gates the DMs
+  const mw = db.getMultiworld('g');
+  mw.logOffset = 0;
+  db.setMultiworld('g', mw);
+  const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
+  fs.appendFileSync(logFile, '[MultiServer at 2026-01-02 03:07:00,000]: (Team #1) Bob sent Bow to Alice (Tile 5)\n');
+  await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
+  assert.equal(dms.length, 2);
+  assert.match(dms[1][1], /Bow/);
+  assert.equal(db.getPreference('u1').lastReceivedIndex.g, 3);
+});
+
 test('a blocked user gets DMs for items sent to any of their slots', async () => {
   const { config, db } = makeEnv();
   db.setPlayer('u1', { slot: 'Alice', game: 'G' });
