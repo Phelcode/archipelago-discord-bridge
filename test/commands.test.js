@@ -7,8 +7,8 @@ import { Store } from '../src/store.js';
 import {
   handleCommand, handleModal, UserError,
   globalCommandPayload, guildCommandPayload, registerAllCommands,
-  registerModal, uploadApworldModal, setupGameModal, scheduleCommandRegistration, payloadHash,
-  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
+  registerModal, uploadApworldModal, setupGameModal, appAdminModal, scheduleCommandRegistration, payloadHash,
+  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
 import { buildZip } from './zip.js';
 
@@ -55,7 +55,7 @@ test('commands lists every command on its own line with a summary', async () => 
 test('help walks each role through their own steps', async () => {
   const owner = await handleCommand('help', makeCtx({ userId: 'owner-1' }));
   assert.match(owner, /role: owner/);
-  assert.match(owner, /\/role add host/);
+  assert.match(owner, /\/app-admin/);
   assert.match(owner, /\/setup-multiworld/);
   assert.match(owner, /\/start multiworld:/);
 
@@ -65,7 +65,7 @@ test('help walks each role through their own steps', async () => {
   assert.match(host, /role: host/);
   assert.match(host, /Hosting a multiworld/);
   assert.match(host, /\/upload-apworld/);
-  assert.doesNotMatch(host, /\/role add/);
+  assert.doesNotMatch(host, /\/app-admin/);
 
   const playerCtx = makeCtx({ userId: 'user-1' });
   playerCtx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
@@ -482,39 +482,50 @@ test('players shows the blocked marker for blocked users', async () => {
   assert.match(out, /<@u2> — slot \*\*Bob\*\* \(ChecksFinder\) 🔒 blocked/);
 });
 
-test('role add/remove/list manage hosts', async () => {
+test('app-admin modal sets guilds, log channel and hosts (persisted + applied to config)', async () => {
+  assert.equal(PERMISSIONS['app-admin'], 'owner');
   const ctx = makeCtx({ userId: 'owner-1' });
-  ctx.subcommand = 'add';
-  ctx.subOptions = { user: 'host-9', role: 'host' };
-  const out = await handleCommand('role', ctx);
-  assert.match(out, /host-9/);
-  assert.equal(ctx.db.isHost('host-9'), true);
+  ctx.modal = { fields: { guilds: '111, 222', log_channel: '333', hosts: '<@444>, 555' }, files: {} };
+  const out = await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
+  assert.deepEqual(ctx.config.discordGuildIds, ['111', '222']);
+  assert.equal(ctx.config.logChannelId, '333');
+  assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
+  assert.match(out, /111, 222/);
+  assert.match(out, /<#333>/);
+  assert.match(out, /<@444>, <@555>/);
 
-  ctx.subcommand = 'list';
-  const list = await handleCommand('role', ctx);
-  assert.match(list, /host-9/);
-  assert.match(list, /owner-1/);
-
-  ctx.subcommand = 'remove';
-  await handleCommand('role', ctx);
-  assert.equal(ctx.db.isHost('host-9'), false);
+  // empty fields leave everything unchanged
+  ctx.modal = { fields: { guilds: '', log_channel: '', hosts: '' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
+  assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
 });
 
-test('role rejects assigning the owner', async () => {
+test('app-admin rejects malformed IDs', async () => {
   const ctx = makeCtx({ userId: 'owner-1' });
-  ctx.subcommand = 'add';
-  ctx.subOptions = { user: 'owner-1', role: 'host' };
-  await assert.rejects(() => handleCommand('role', ctx), /owner/);
+  ctx.modal = { fields: { guilds: 'not-an-id' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /guild IDs/);
+  ctx.modal = { fields: { log_channel: 'abc' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /channel ID/);
+  ctx.modal = { fields: { hosts: 'nobody' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /not a user mention or ID/);
 });
 
-test('command payloads support guild and user install in all contexts', () => {
+test('command payloads: app-admin is user-install/DM-only globally and never in guild sets', () => {
   const global = globalCommandPayload(COMMAND_DEFINITIONS);
   assert.ok(global.length >= 15);
   for (const def of global) {
-    assert.deepEqual(def.integration_types, [0, 1]);
-    assert.deepEqual(def.contexts, [0, 1, 2]);
+    if (def.name === 'app-admin') {
+      assert.deepEqual(def.integration_types, [1], 'app-admin: user install only');
+      assert.deepEqual(def.contexts, [1, 2], 'app-admin: DM contexts only, never guilds');
+    } else {
+      assert.deepEqual(def.integration_types, [0, 1]);
+      assert.deepEqual(def.contexts, [0, 1, 2]);
+    }
   }
   const guild = guildCommandPayload(COMMAND_DEFINITIONS);
+  assert.ok(!guild.some((d) => d.name === 'app-admin'), 'app-admin is not pushed to guilds');
   for (const def of guild) {
     assert.deepEqual(def.integration_types, [0]);
     assert.deepEqual(def.contexts, [0]);
@@ -527,6 +538,7 @@ test('form commands take no inline options and always open a modal', () => {
     register: MODAL_REGISTER,
     'upload-apworld': MODAL_UPLOAD_APWORLD,
     'setup-multiworld': MODAL_SETUP_MULTIWORLD,
+    'app-admin': MODAL_APP_ADMIN,
   };
   for (const [name, customId] of Object.entries(expectedModal)) {
     assert.ok(ALWAYS_MODAL[name], `${name} is always-modal`);
@@ -565,6 +577,12 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'admin_password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'seed'));
+
+  const admin = appAdminModal().toJSON();
+  assert.equal(admin.custom_id, 'bridge_app_admin');
+  for (const id of ['guilds', 'log_channel', 'hosts']) {
+    assert.ok(admin.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `app-admin modal has ${id}`);
+  }
 });
 
 test('command names avoid the built-in /me and include commands + help', () => {

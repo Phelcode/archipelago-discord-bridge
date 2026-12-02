@@ -80,6 +80,10 @@ async function main() {
     console.error(`[boot] failed to sync Archipelago venv with docker/requirements-ap.txt: ${err.message}`);
   }
   const db = new Store(path.join(config.dataDir, 'db.json'));
+  // Settings saved via /app-admin override the env-based config at runtime.
+  const settings = db.getSettings();
+  if (Array.isArray(settings.guildIds) && settings.guildIds.length) config.discordGuildIds = settings.guildIds;
+  if (settings.logChannelId) config.logChannelId = settings.logChannelId;
   await restartRunningMultiworlds(config, db);
   const client = createDiscordClient({ config, db });
   client.once(Events.ClientReady, (readyClient) => {
@@ -89,17 +93,18 @@ async function main() {
   await client.login(config.discordToken);
   startWatcher(config, db, ap, (userId, text) => client.users.send(userId, text), config.watchIntervalMs);
   console.log(`[watch] polling running games every ${config.watchIntervalMs}ms for blocked-player item DMs`);
-  if (config.logChannelId) {
-    const postToLogChannel = async (text) => {
-      const channel = await client.channels.fetch(config.logChannelId);
-      if (!channel || typeof channel.send !== 'function') {
-        throw new Error(`DISCORD_LOG_CHANNEL_ID ${config.logChannelId} is not a text channel the bot can send to`);
-      }
-      await channel.send(text);
-    };
-    startLogFeed(config, db, ap, postToLogChannel, config.watchIntervalMs);
-    console.log(`[logfeed] posting new item sends from running multiworlds to log channel ${config.logChannelId} every ${config.watchIntervalMs}ms`);
-  }
+  // The log feed timer always runs; pollLogFeed no-ops until a log channel is
+  // configured (env DISCORD_LOG_CHANNEL_ID or /app-admin), so changing it via
+  // /app-admin takes effect without a restart.
+  const postToLogChannel = async (text) => {
+    const channel = await client.channels.fetch(config.logChannelId);
+    if (!channel || typeof channel.send !== 'function') {
+      throw new Error(`log channel ${config.logChannelId} is not a text channel the bot can send to`);
+    }
+    await channel.send(text);
+  };
+  startLogFeed(config, db, ap, postToLogChannel, config.watchIntervalMs);
+  console.log(`[logfeed] running every ${config.watchIntervalMs}ms; posting item sends to log channel ${config.logChannelId || '(none configured)'}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {

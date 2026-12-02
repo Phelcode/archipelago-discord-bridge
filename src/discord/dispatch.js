@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 import { canHost, isOwner } from './permissions.js';
 import {
-  PERMISSIONS, EPHEMERAL_COMMANDS, ALWAYS_MODAL, MODAL_PERMISSIONS, MODAL_REGISTER,
+  PERMISSIONS, EPHEMERAL_COMMANDS, ALWAYS_MODAL, MODAL_PERMISSIONS, MODAL_REGISTER, MODAL_APP_ADMIN,
   handleCommand, handleModal, UserError,
 } from './commands.js';
 
@@ -32,11 +32,11 @@ export function chunkContent(text, max = 1900) {
 // postToChannel posts into the channel the interaction came from (used for
 // per-player files from the generated zip, e.g. Minecraft's .apmc — a DM
 // would fail for users who never opened a DM with the app).
-function interactionToCtx(interaction, { config, db, download }) {
+function interactionToCtx(interaction, { config, db, download, client }) {
   const userId = interaction.user?.id || interaction.member?.user?.id;
   const userName = interaction.user?.username || interaction.member?.user?.username || userId;
   const ctx = {
-    config, db, userId, userName, download,
+    config, db, userId, userName, download, client,
     postToChannel: interaction.channel
       ? (text, files) => interaction.channel.send(files?.length ? { content: text, files } : text)
       : null,
@@ -101,7 +101,7 @@ async function finishWithResult(interaction, ctx, produce) {
   }
 }
 
-export function createDispatcher({ config, db, download = downloadAttachment }) {
+export function createDispatcher({ config, db, download = downloadAttachment, client = null }) {
   return async function dispatch(interaction) {
     const userId = interaction.user?.id || interaction.member?.user?.id;
     // "private responses" preference makes every reply ephemeral for that user
@@ -122,9 +122,9 @@ export function createDispatcher({ config, db, download = downloadAttachment }) 
         await interaction.reply({ content: '❌ Only hosts (or the owner) can use this form.', ...ephemeralOpts(true) });
         return;
       }
-      const ephemeral = wantsPrivate || customId === MODAL_REGISTER;
+      const ephemeral = wantsPrivate || customId === MODAL_REGISTER || customId === MODAL_APP_ADMIN;
       await interaction.deferReply(ephemeralOpts(ephemeral));
-      const ctx = interactionToCtx(interaction, { config, db, download });
+      const ctx = interactionToCtx(interaction, { config, db, download, client });
       await finishWithResult(interaction, ctx, (c) => handleModal(customId, c));
       return;
     }
@@ -147,7 +147,7 @@ export function createDispatcher({ config, db, download = downloadAttachment }) 
     }
     const ephemeral = wantsPrivate || EPHEMERAL_COMMANDS.has(name);
     await interaction.deferReply(ephemeralOpts(ephemeral));
-    const ctx = interactionToCtx(interaction, { config, db, download });
+    const ctx = interactionToCtx(interaction, { config, db, download, client });
     await finishWithResult(interaction, ctx, (c) => handleCommand(name, c));
   };
 }

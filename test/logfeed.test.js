@@ -130,13 +130,14 @@ test('more new sends than the per-post cap are truncated with a note, offset sti
   assert.doesNotMatch(all, /Item 1\b/);
 });
 
-test('startLogFeed only schedules when a log channel is configured', async () => {
+test('startLogFeed always schedules a timer; without a channel configured the poll is a no-op', async () => {
   const { config, db } = makeEnv();
-  const stop1 = startLogFeed(config, db, apStub(), async () => {});
+  const stop1 = startLogFeed(config, db, apStub(), async () => { throw new Error('must not run'); }, 10);
   assert.equal(typeof stop1, 'function');
+  const env2 = makeEnv(null); // no log channel
+  const stop2 = startLogFeed(env2.config, env2.db, apStub(), async () => { throw new Error('must not run'); }, 10);
+  await new Promise((r) => setTimeout(r, 50)); // let a few ticks pass
   stop1();
-  const env2 = makeEnv(null);
-  const stop2 = startLogFeed(env2.config, env2.db, apStub(), async () => { throw new Error('must not run'); });
   stop2();
 });
 

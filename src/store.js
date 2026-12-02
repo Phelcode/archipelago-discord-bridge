@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const EMPTY = () => ({ hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {} });
+const EMPTY = () => ({ hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {}, settings: {} });
 
 // (player, mw) memberships are unique: a Discord user appears at most once
 // per mw, but may be in several games. Dedupe on read as well as on write.
@@ -98,6 +98,22 @@ export class Store {
   clearPlayers() {
     this.data.players = {};
     this.data.worlds = {};
+    this.save();
+  }
+
+  // App-level settings set via /app-admin (override the env-based config at
+  // runtime): { guildIds: [...], logChannelId: '...' }
+  getSettings() {
+    return this.data.settings || {};
+  }
+
+  setSettings(patch) {
+    this.data.settings = { ...(this.data.settings || {}), ...patch };
+    this.save();
+  }
+
+  setHosts(userIds) {
+    this.data.hosts = [...new Set(userIds)];
     this.save();
   }
 

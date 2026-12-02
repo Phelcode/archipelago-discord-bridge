@@ -159,25 +159,9 @@ export const COMMAND_DEFINITIONS = [
   { name: 'block', description: 'Mark yourself blocked — you get a DM when someone sends you an item' },
   { name: 'unblock', description: 'Mark yourself unblocked (default; no DMs for incoming items)' },
   {
-    name: 'role',
-    description: '[owner] Manage roles',
-    options: [
-      {
-        name: 'add', description: 'Assign a role to a user', type: 1,
-        options: [
-          { name: 'user', description: 'The Discord user', type: USER, required: true },
-          { name: 'role', description: 'The role to assign', type: STRING, required: true, choices: [{ name: 'host', value: 'host' }] },
-        ],
-      },
-      {
-        name: 'remove', description: 'Remove a role from a user', type: 1,
-        options: [
-          { name: 'user', description: 'The Discord user', type: USER, required: true },
-          { name: 'role', description: 'The role to remove', type: STRING, required: true, choices: [{ name: 'host', value: 'host' }] },
-        ],
-      },
-      { name: 'list', description: 'List role assignments', type: 1, options: [] },
-    ],
+    name: 'app-admin',
+    description: '[owner, app DM only] App settings form: command guilds, log channel, host roles',
+    options: [],
   },
 ];
 
@@ -186,17 +170,24 @@ export const COMMAND_DEFINITIONS = [
 // USER_INSTALL=1; GUILD=0, BOT_DM=1, PRIVATE_CHANNEL=2.
 export const INTEGRATION_TYPES_BOTH = [0, 1];
 export const CONTEXTS_ALL = [0, 1, 2];
+// Owner-only app administration: registered for user installs only and DM
+// contexts only, so it never shows up in guilds. Discord has no per-user
+// command registration, so "only the owner" is additionally enforced in code
+// (PERMISSIONS). GUILD_INSTALL=0, USER_INSTALL=1; BOT_DM=1, PRIVATE_CHANNEL=2.
+const USER_INSTALL_ONLY = { integration_types: [1], contexts: [1, 2] };
+export const USER_ONLY_COMMANDS = new Set(['app-admin']);
 
 export function globalCommandPayload(definitions) {
   return definitions.map((def) => ({
     ...def,
-    integration_types: INTEGRATION_TYPES_BOTH,
-    contexts: CONTEXTS_ALL,
+    ...(USER_ONLY_COMMANDS.has(def.name) ? USER_INSTALL_ONLY : { integration_types: INTEGRATION_TYPES_BOTH, contexts: CONTEXTS_ALL }),
   }));
 }
 
+// Guild command sets never contain the user-only app-admin command.
 export function guildCommandPayload(definitions) {
-  return definitions.map((def) => ({ ...def, integration_types: [0], contexts: [0] }));
+  return definitions.filter((def) => !USER_ONLY_COMMANDS.has(def.name))
+    .map((def) => ({ ...def, integration_types: [0], contexts: [0] }));
 }
 
 // Registration goes through discord.js's REST layer, which handles 429
@@ -245,6 +236,21 @@ export function payloadHash(definitions, guildIds) {
   return crypto.createHash('sha256')
     .update(JSON.stringify({ global: globalCommandPayload(definitions), guild: guildCommandPayload(definitions), guildIds }))
     .digest('hex');
+}
+
+// One-shot command registration used when /app-admin changes the guild list:
+// registers now (global + the given guilds) and persists the new state hash so
+// the boot scheduler doesn't re-PUT the same set.
+export async function registerCommandsNow(client, config, opts) {
+  await registerAllCommands(client, opts);
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    fs.writeFileSync(registrationStateFile(config), JSON.stringify({
+      hash: payloadHash(opts.definitions, opts.guildIds || []),
+      lastSuccessAt: Date.now(),
+      notBefore: 0,
+    }));
+  } catch { /* best effort */ }
 }
 
 function registrationStateFile(config) {
@@ -341,7 +347,7 @@ export const PERMISSIONS = {
   start: 'host',
   stop: 'host',
   'delete-multiworld': 'host',
-  role: 'owner',
+  'app-admin': 'owner',
   status: 'all',
   stats: 'all',
   'multiworld-stats': 'all',
@@ -351,16 +357,18 @@ export const PERMISSIONS = {
   unblock: 'all',
 };
 
-export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'hints', 'role', 'received', 'block', 'unblock']);
+export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'hints', 'app-admin', 'received', 'block', 'unblock']);
 
 // Modals (components v2: File Upload type 19 / Text Input type 4 inside a Label).
 export const MODAL_REGISTER = 'bridge_register';
 export const MODAL_UPLOAD_APWORLD = 'bridge_upload_apworld';
 export const MODAL_SETUP_MULTIWORLD = 'bridge_setup_multiworld';
+export const MODAL_APP_ADMIN = 'bridge_app_admin';
 export const MODAL_PERMISSIONS = {
   [MODAL_REGISTER]: 'all',
   [MODAL_UPLOAD_APWORLD]: 'host',
   [MODAL_SETUP_MULTIWORLD]: 'host',
+  [MODAL_APP_ADMIN]: 'owner',
 };
 
 const fileUploadField = (customId, labelText) =>
@@ -404,11 +412,23 @@ export function setupGameModal() {
     );
 }
 
+export function appAdminModal() {
+  return new ModalBuilder()
+    .setCustomId(MODAL_APP_ADMIN)
+    .setTitle('App admin settings')
+    .addLabelComponents(
+      textField('guilds', 'Guild IDs (optional)', { required: false }),
+      textField('log_channel', 'Log channel ID (optional)', { required: false }),
+      textField('hosts', 'Hosts (optional)', { required: false }),
+    );
+}
+
 // Commands that always answer with a modal (forms support file uploads).
 export const ALWAYS_MODAL = {
   register: registerModal,
   'upload-apworld': uploadApworldModal,
   'setup-multiworld': setupGameModal,
+  'app-admin': appAdminModal,
 };
 
 const STATUS_NAMES = { 0: 'offline', 5: 'connected', 10: 'ready', 20: 'playing', 30: 'goal reached' };
@@ -441,7 +461,7 @@ export const COMMAND_SUMMARIES = {
   received: 'Items sent to you (what/who/when) — new since last check by default, scope: all for the full list',
   block: 'Mark yourself blocked — get a DM when someone sends you an item',
   unblock: 'Mark yourself unblocked (default)',
-  role: '[owner] Assign or remove host roles',
+  'app-admin': '[owner, app DM only] App settings form: command guilds, log channel, host roles',
 };
 
 // "Active" games are started (running) or waiting to be started (set up /
@@ -687,7 +707,7 @@ const handlers = {
     const role = roleOf(ctx.db, ctx.config, ctx.userId);
     const lines = [`**Getting started — your role: ${role}**`, ''];
     if (isOwner(ctx.config, ctx.userId)) {
-      lines.push('You are the owner: `/role add host @user` makes someone a host.', '');
+      lines.push('You are the owner: `/app-admin` (in the app\'s DM) manages command guilds, the log channel and host roles.', '');
     }
     if (canHost(ctx.db, ctx.config, ctx.userId)) {
       lines.push(
@@ -1192,28 +1212,57 @@ const handlers = {
     return lines.join('\n');
   },
 
-  async role(ctx) {
-    const sub = ctx.subcommand;
-    if (sub === 'list') {
-      const lines = ['**Roles**', `• owner: <@${ctx.config.discordOwnerId}> (from .env)`];
-      for (const id of ctx.db.data.hosts) lines.push(`• host: <@${id}>`);
-      if (!ctx.db.data.hosts.length) lines.push('• host: (none)');
-      return lines.join('\n');
-    }
-    if (sub === 'add' || sub === 'remove') {
-      const target = ctx.subOptions.user;
-      const role = ctx.subOptions.role;
-      if (!target) throw new UserError('Specify a user.');
-      if (role !== 'host') throw new UserError('Only the "host" role can be assigned.');
-      if (target === ctx.config.discordOwnerId) throw new UserError('The owner already has all permissions.');
-      if (sub === 'add') {
-        ctx.db.addHost(target);
-        return `Assigned role **host** to <@${target}>.`;
+  // Owner-only app administration via modal (user-install/DM only — never in
+  // guilds). Empty fields leave the current value unchanged; set values are
+  // persisted in the store and applied to the live config.
+  async 'app-admin'(ctx) {
+    const f = ctx.modal?.fields || {};
+    const notes = [];
+    const guildsRaw = String(f.guilds ?? '').trim();
+    if (guildsRaw) {
+      const ids = guildsRaw.split(/[\s,]+/).filter(Boolean);
+      if (!ids.length || !ids.every((id) => /^\d+$/.test(id))) {
+        throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
       }
-      ctx.db.removeHost(target);
-      return `Removed role **host** from <@${target}>.`;
+      ctx.db.setSettings({ guildIds: ids });
+      ctx.config.discordGuildIds = ids;
+      notes.push(`command guilds set to ${ids.join(', ')}`);
+      if (ctx.client) {
+        try {
+          await registerCommandsNow(ctx.client, ctx.config, { guildIds: ids, definitions: COMMAND_DEFINITIONS });
+          notes.push('commands pushed to those guilds (instant there); global set re-registered too');
+        } catch (err) {
+          notes.push(`commands not pushed yet (${err.message}) — they are registered on next boot`);
+        }
+      }
     }
-    throw new UserError('Unknown subcommand.');
+    const logRaw = String(f.log_channel ?? '').trim();
+    if (logRaw) {
+      if (!/^\d+$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number).');
+      ctx.db.setSettings({ logChannelId: logRaw });
+      ctx.config.logChannelId = logRaw;
+      notes.push(`running-log channel set to <#${logRaw}>`);
+    }
+    const hostsRaw = String(f.hosts ?? '').trim();
+    if (hostsRaw) {
+      const ids = [];
+      for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
+        const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
+        if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
+        if (!ids.includes(m[1])) ids.push(m[1]);
+      }
+      ctx.db.setHosts(ids);
+      notes.push(`hosts set to ${ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`);
+    }
+    const lines = [
+      '**App admin settings** (empty fields = unchanged)',
+      `Owner: <@${ctx.config.discordOwnerId}>`,
+      `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only)'}${ctx.config.discordGuildIds.length ? '' : ' — set via DISCORD_GUILD_ID env or this form'}`,
+      `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via DISCORD_LOG_CHANNEL_ID env or this form)'}`,
+      `Hosts: ${ctx.db.data.hosts.length ? ctx.db.data.hosts.map((id) => `<@${id}>`).join(', ') : '(none)'}`,
+      ...(notes.length ? ['', `✅ ${notes.join('; ')}.`] : []),
+    ];
+    return lines.join('\n');
   },
 };
 
@@ -1229,5 +1278,6 @@ export async function handleModal(customId, ctx) {
   if (customId === MODAL_REGISTER) return handlers.register(ctx);
   if (customId === MODAL_UPLOAD_APWORLD) return handlers['upload-apworld'](ctx);
   if (customId === MODAL_SETUP_MULTIWORLD) return handlers['setup-multiworld'](ctx);
+  if (customId === MODAL_APP_ADMIN) return handlers['app-admin'](ctx);
   throw new UserError('Unknown form.');
 }

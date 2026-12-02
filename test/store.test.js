@@ -40,10 +40,10 @@ test('store starts empty when file is missing or corrupt', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-store-'));
   const file = path.join(dir, 'db.json');
   const store = new Store(file);
-  assert.deepEqual(store.data, { hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {} });
+  assert.deepEqual(store.data, { hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {}, settings: {} });
   fs.writeFileSync(file, '{not json');
   const store2 = new Store(file);
-  assert.deepEqual(store2.data, { hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {} });
+  assert.deepEqual(store2.data, { hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {}, settings: {} });
 });
 
 test('store persists per-user preferences and tolerates old db files', () => {
@@ -54,4 +54,18 @@ test('store persists per-user preferences and tolerates old db files', () => {
   assert.deepEqual(store.getPreference('1'), {});
   store.setPreference('1', 'privateResponses', true);
   assert.equal(new Store(file).getPreference('1').privateResponses, true);
+});
+
+test('store persists app settings and replaces the host list', () => {
+  const store = tempStore();
+  assert.deepEqual(store.getSettings(), {});
+  store.setSettings({ guildIds: ['111', '222'], logChannelId: '333' });
+  store.setSettings({ logChannelId: '444' }); // merge
+  assert.deepEqual(store.getSettings(), { guildIds: ['111', '222'], logChannelId: '444' });
+  store.setHosts(['a', 'b', 'a']);
+  assert.deepEqual(store.data.hosts, ['a', 'b']);
+  store.save();
+  const reloaded = new Store(store.file);
+  assert.deepEqual(reloaded.getSettings(), { guildIds: ['111', '222'], logChannelId: '444' });
+  assert.equal(reloaded.isHost('b'), true);
 });

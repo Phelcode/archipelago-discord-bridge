@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/store.js';
 import { createDispatcher, chunkContent } from '../src/discord/dispatch.js';
-import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD } from '../src/discord/commands.js';
+import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN } from '../src/discord/commands.js';
 
 function makeConfig(overrides = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-disp-'));
@@ -94,11 +94,12 @@ test('DM interactions (no guild) are accepted even when DISCORD_GUILD_ID is conf
 
 test('owner-only commands are denied for non-owners', async () => {
   const { dispatch } = setup();
-  const { interaction, calls } = chat('role', { options: [{ name: 'list', type: 1, options: [] }] });
+  const { interaction, calls } = chat('app-admin');
   await dispatch(interaction);
   assert.equal(calls.reply.length, 1);
   assert.match(calls.reply[0].content, /Only the owner/);
   assert.equal(calls.deferReply.length, 0);
+  assert.equal(calls.showModal.length, 0, 'no modal for non-owners');
 });
 
 test('host-only commands are denied for non-hosts (no modal shown)', async () => {
@@ -147,16 +148,25 @@ test('private-responses preference makes every reply ephemeral', async () => {
   assert.deepEqual(calls.deferReply, [{ flags: 64 }]);
 });
 
-test('role subcommand is ephemeral and parses user options', async () => {
-  const { db, dispatch } = setup();
-  const { interaction, calls } = chat('role', {
-    userId: 'owner-1',
-    options: [{ name: 'add', type: 1, options: [{ name: 'user', type: 6, value: 'u-9' }, { name: 'role', type: 3, value: 'host' }] }],
-    users: { user: { id: 'u-9' } },
-  });
+test('app-admin opens a modal for the owner and the modal submit applies settings', async () => {
+  const { config, db, dispatch } = setup();
+  const { interaction, calls } = chat('app-admin', { userId: 'owner-1', guildId: null });
   await dispatch(interaction);
-  assert.deepEqual(calls.deferReply, [{ flags: 64 }]);
-  assert.match(calls.editReply[0], /Assigned role \*\*host\*\* to <@u-9>/);
+  assert.equal(calls.showModal.length, 1, 'app-admin always opens a modal');
+  assert.equal(calls.showModal[0].toJSON().custom_id, MODAL_APP_ADMIN);
+
+  const { interaction: sub, calls: subCalls } = modal(MODAL_APP_ADMIN, {
+    userId: 'owner-1',
+    guildId: null,
+    fieldTypes: { guilds: { type: 4 }, log_channel: { type: 4 }, hosts: { type: 4 } },
+    textValues: { guilds: '111', log_channel: '222', hosts: '<@u-9>' },
+  });
+  await dispatch(sub);
+  assert.deepEqual(subCalls.deferReply, [{ flags: 64 }], 'app-admin reply is ephemeral');
+  assert.match(subCalls.editReply[0], /command guilds set to 111/);
+  assert.deepEqual(db.getSettings(), { guildIds: ['111'], logChannelId: '222' });
+  assert.deepEqual(config.discordGuildIds, ['111']);
+  assert.equal(config.logChannelId, '222');
   assert.equal(db.isHost('u-9'), true);
 });
 

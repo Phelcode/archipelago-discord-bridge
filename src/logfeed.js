@@ -74,7 +74,8 @@ export async function pollLogFeed(config, db, apImpl, post) {
 }
 
 export function startLogFeed(config, db, apImpl, post, intervalMs = config.watchIntervalMs || 30000) {
-  if (!config.logChannelId) return () => {};
+  // The timer always runs; pollLogFeed no-ops while no log channel is set, so
+  // a channel configured later (env or /app-admin) is picked up live.
   const timer = setInterval(() => {
     pollLogFeed(config, db, apImpl, post).catch((err) => console.error('[logfeed] tick failed:', err.message));
   }, intervalMs);

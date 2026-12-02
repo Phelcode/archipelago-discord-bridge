@@ -12,8 +12,8 @@ Roles are assigned by Discord ID:
 
 | Role | Who | Can do |
 |---|---|---|
-| **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/role` to assign host roles |
-| **Host** | Assigned by the owner via `/role add host @user` | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld`, `/release`, `/collect`, `/alias`, `/option`, `/send`, `/send-multiple`, `/send-location`, `/hint` |
+| **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/app-admin` (app DM only) to manage command guilds, the log channel and host roles |
+| **Host** | Assigned by the owner via `/app-admin` (hosts field) | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld`, `/release`, `/collect`, `/alias`, `/option`, `/send`, `/send-multiple`, `/send-location`, `/hint` |
 | **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/block`/`/unblock`, `/stats`, `/multiworld-stats`, `/unregister` |
 | **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/multiworld-stats`, `/players` |
 
@@ -33,7 +33,7 @@ Roles are assigned by Discord ID:
 - Stats/hints probing goes through a **persistent per-multiworld probe daemon** (`scripts/ap_probe.py --daemon`, managed in `src/ap/manager.js`): one websocket per player slot, kept open, so the AP server only broadcasts join/leave notices when a daemon starts or a socket drops — not on every poll.
 - Standalone monitor tool: `scripts/ap_probe.py --mode overview --port <port> [--password ...] --slots <one-slot-name>` connects **once** and reports room info plus every slot's hints and client status (datastorage reads are global). Per-slot check counts still need per-slot connections (`--mode stats`, via the daemon); unlocks come from the server log.
 - Item unlocks need no websocket at all: the watcher (`src/watcher.js`) tails each game's MultiServer log (every send is logged with a timestamp) and DMs players who ran `/block` when new items are sent to them; `/received` reads the same log. Only games with a blocked player are tailed, and only the recipient's last-seen index advances (keeps `/received scope: new` accurate).
-- Optional **running log channel**: with `DISCORD_LOG_CHANNEL_ID` set, the log feed (`src/logfeed.js`) tails each running multiworld's MultiServer log on the same poll interval and posts every new item send ("**sender** sent **item** to **receiver** (location)") to that dedicated channel, batched per poll — a running log of checks the group can scroll back through to see progress since their last session. Only sends are forwarded (no chat/join/leave noise); on a bridge restart the feed resumes at the end of the log rather than replaying old sessions.
+- Optional **running log channel**: with `DISCORD_LOG_CHANNEL_ID` set (or the log channel set via `/app-admin`), the log feed (`src/logfeed.js`) tails each running multiworld's MultiServer log on the same poll interval and posts every new item send ("**sender** sent **item** to **receiver** (location)") to that dedicated channel, batched per poll — a running log of checks the group can scroll back through to see progress since their last session. Only sends are forwarded (no chat/join/leave noise); on a bridge restart the feed resumes at the end of the log rather than replaying old sessions.
 - `/start` runs Archipelago's `Generate.py` first if the multiworld hasn't been
   generated yet (seed from the `/setup-multiworld` form, random if empty), producing a
   `.archipelago` multidata archive, then launches `MultiServer.py` for it;
@@ -60,7 +60,8 @@ Roles are assigned by Discord ID:
    - Commands are registered for both installation types and all interaction
      contexts (guild channels, the app DM, and other DMs/group DMs for user
      installs) — globally, and additionally as guild commands in each guild in
-     `DISCORD_GUILD_ID` (comma-separated for several; if set) so changes show up
+     `DISCORD_GUILD_ID` (comma-separated for several; if set, or set later via
+     `/app-admin`) so changes show up
      instantly there. `DISCORD_GUILD_ID` only affects where guild commands are
      registered — it does **not** restrict where the app answers; DMs and other
      guilds work regardless. Registration goes through discord.js's REST layer.
@@ -159,9 +160,9 @@ Roles are assigned by Discord ID:
 - `/hints [multiworld:]` — players: your own hints (disable with `HINTS_ENABLED=false`)
 - `/received [multiworld:] [scope:]` — players: items sent to your slots (what was unlocked for you, by whom, when). Default `scope: new` shows only items since you last ran it; `scope: all` shows the full list. "When" is read from the server log
 - `/block` / `/unblock` — mark yourself blocked (default unblocked). While blocked, a background watcher DMs you whenever someone sends you an item in a running multiworld (tails the server log every `WATCH_INTERVAL_MS`, default 30s)
-- `/role add|remove|list` — owner: manage host roles
+- `/app-admin` — owner only, and registered for **user installs in DMs only** (never in guild command sets; Discord has no per-user registration, so owner-only is also enforced in code): opens a form to set the guild IDs commands are instantly registered in (pushes them there immediately), the running-log channel ID, and the host list (replaces it). Empty fields leave values unchanged; set values persist in `DATA_DIR` and override the `DISCORD_GUILD_ID` / `DISCORD_LOG_CHANNEL_ID` env vars at runtime
 
-Typical flow: owner runs `/role add host @someone` → host runs `/setup-multiworld`
+Typical flow: owner runs `/app-admin` in the app's DM to set hosts/guilds/log channel → host runs `/setup-multiworld`
 (resets player registrations) → players `/register multiworld: <name>` (registers + joins) → host
 `/upload-apworld` (optional) → host `/start` (generates the multiworld if needed,
 then runs the server) → everyone watches `/stats` and `/multiworld-stats`, players check `/hints`.
