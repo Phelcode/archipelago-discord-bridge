@@ -124,10 +124,13 @@ test('handleModal routes the register modal to the register handler', async () =
 test('setup-multiworld creates a multiworld and /register multiworld: joins the player', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
-  ctx.options = { name: 'My Game', password: 'pw' };
+  ctx.options = { name: 'My Game', password: 'pw', admin_password: 'admin-secret' };
   const out = await handleCommand('setup-multiworld', ctx);
   assert.match(out, /my-game/);
+  assert.match(out, /admin password set/);
+  assert.doesNotMatch(out, /admin-secret/, 'the admin password is never echoed back');
   assert.equal(ctx.db.getMultiworld('my-game').password, 'pw');
+  assert.equal(ctx.db.getMultiworld('my-game').adminPassword, 'admin-secret');
 
   const yaml = 'name: Alice\ngame: ChecksFinder\nChecksFinder: {}\n';
   const playerCtx = makeCtx({
@@ -560,6 +563,7 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   assert.equal(setup.custom_id, 'bridge_setup_multiworld');
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'name'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'password'));
+  assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'admin_password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'seed'));
 });
 

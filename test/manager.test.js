@@ -310,8 +310,26 @@ test('startMultiworld enables release mode but no server password / collect mode
   const args = fs.readFileSync(marker, 'utf8');
   assert.match(args, /--release_mode enabled/);
   assert.doesNotMatch(args, /--collect_mode/);
-  assert.doesNotMatch(args, /--server_password/, 'no !admin, so no server password is set');
+  assert.doesNotMatch(args, /--server_password/, 'no admin password configured -> flag not passed');
   assert.equal(mw.adminPassword, undefined);
+});
+
+test('startMultiworld passes --password and --server_password when both are set on the multiworld', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-start3-'));
+  const apDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-apdir4-'));
+  const marker = path.join(dataDir, 'args.txt');
+  const fakePython = path.join(dataDir, 'fake-python');
+  fs.writeFileSync(fakePython, `#!/bin/sh\necho "$@" > "${marker}"\n`);
+  fs.chmodSync(fakePython, 0o755);
+  const config = { dataDir, apDir, apPython: fakePython };
+  const multidata = path.join(dataDir, 'game.archipelago');
+  fs.writeFileSync(multidata, 'x');
+  const mw = { name: 'mw3', multidata, password: 'join-pw', adminPassword: 'admin-pw' };
+  startMultiworld(config, null, mw, 38284);
+  for (let i = 0; i < 50 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 20));
+  const args = fs.readFileSync(marker, 'utf8');
+  assert.match(args, /--password join-pw/);
+  assert.match(args, /--server_password admin-pw/);
 });
 
 test('consoleCommand writes the command to the server stdin and collects the reply from the log tail', async () => {

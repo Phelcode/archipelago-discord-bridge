@@ -398,7 +398,8 @@ export function setupGameModal() {
     .setTitle('Create multiworld')
     .addLabelComponents(
       textField('name', 'Multiworld name'),
-      textField('password', 'Server password (optional)', { required: false }),
+      textField('password', 'Join password (optional)', { required: false }),
+      textField('admin_password', 'Admin password (optional)', { required: false }),
       textField('seed', 'Seed (optional, random if empty)', { required: false, maxLength: 20 }),
     );
 }
@@ -1038,6 +1039,7 @@ const handlers = {
     const name = String(ctx.options.name || ctx.modal?.fields?.name || '').trim();
     if (!name) throw new UserError('Provide a multiworld name.');
     const password = ctx.options.password || ctx.modal?.fields?.password || null;
+    const adminPassword = String(ctx.options.admin_password ?? ctx.modal?.fields?.admin_password ?? '').trim() || null;
     const seedRaw = String(ctx.options.seed ?? ctx.modal?.fields?.seed ?? '').trim();
     if (seedRaw !== '' && !Number.isInteger(Number(seedRaw))) throw new UserError('Seed must be an integer.');
     const slug = ctx.ap.slugify(name);
@@ -1054,6 +1056,7 @@ const handlers = {
       name: slug,
       displayName: name,
       password: password || null,
+      adminPassword,
       createdBy: ctx.userId,
       status: 'setup',
       userIds: [],
@@ -1066,7 +1069,7 @@ const handlers = {
       createdAt: new Date().toISOString(),
     };
     ctx.db.setMultiworld(slug, mw);
-    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again). Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
+    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again)${adminPassword ? '; admin password set (enables !admin; never shown again here)' : ''}. Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
   },
 
   async 'upload-apworld'(ctx) {

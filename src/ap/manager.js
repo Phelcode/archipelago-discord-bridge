@@ -258,6 +258,10 @@ export function startMultiworld(config, db, mw, port) {
   ];
   if (multiServerSupportsLogtime(config)) args.push('--logtime');
   if (mw.password) args.push('--password', mw.password);
+  // optional admin password (set in /setup-multiworld): enables !admin remote
+  // admin for humans; the bridge itself runs console commands on stdin and
+  // never needs it. Stored per multiworld, never sent to Discord.
+  if (mw.adminPassword) args.push('--server_password', mw.adminPassword);
   const child = spawn(config.apPython, args, {
     cwd: config.apDir,
     env: apEnv(config, mw),
