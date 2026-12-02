@@ -536,14 +536,12 @@ const quoteArg = (s) => (/^[\w@%:.,+\-/]+$/.test(s) ? String(s) : `"${String(s).
 
 const serverReplies = (replies) => (replies?.length ? `\nServer: ${replies.join(' ')}` : '');
 
-// Runs a server console command (e.g. "/send Bob Sword") via remote admin
-// (!admin login + !admin <command>), said as the target player's slot — or the
-// multiworld's first slot when no player is given. Host-only commands are
-// gated by PERMISSIONS before the handler runs.
-async function sayAdminFor(ctx, mw, playerOpt, command) {
-  const slot = playerOpt ? slotsOfPlayer(ctx, playerOpt)[0] : multiworldSlots(ctx.db, mw)[0];
-  if (!slot) throw new UserError('No player slots in this multiworld.');
-  const res = await ctx.ap.sayAdmin(ctx.config, mw, slot, command);
+// Runs a server console command (e.g. "send Bob Sword") on the multiworld's
+// MultiServer stdin. Console commands are not attributed to any player slot
+// in chat/log (unlike "!admin <cmd>", which the server broadcasts as
+// "<slot>: !admin <cmd>"). Host-only commands are gated by PERMISSIONS.
+async function consoleFor(ctx, mw, command) {
+  const res = await ctx.ap.consoleCommand(ctx.config, mw, command);
   return res.replies || [];
 }
 
@@ -912,8 +910,7 @@ const handlers = {
     const slots = slotsOfPlayer(ctx, ctx.options.player);
     const replies = [];
     for (const slot of slots) {
-      const res = await ctx.ap.say(ctx.config, mw, slot, '!release');
-      if (res.replies?.length) replies.push(...res.replies);
+      replies.push(...await consoleFor(ctx, mw, `release ${quoteArg(slot)}`));
     }
     const reply = replies.length ? `\nServer: ${replies.join(' ')}` : '';
     return `✅ Released ${slots.map((s2) => `**${s2}**`).join(', ')} in multiworld **${mw.name}** — all their remaining items are sent out.${reply}`;
@@ -923,7 +920,7 @@ const handlers = {
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/collect ${quoteArg(target)}`);
+    const replies = await consoleFor(ctx, mw, `collect ${quoteArg(target)}`);
     return `✅ Collected all remaining items for **${target}** in multiworld **${mw.name}** (sent out to them).${serverReplies(replies)}`;
   },
 
@@ -933,7 +930,7 @@ const handlers = {
     const name = String(ctx.options.name || '').trim();
     if (!name) throw new UserError('Provide the alias with name:.');
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/alias ${quoteArg(target)} ${quoteArg(name)}`);
+    const replies = await consoleFor(ctx, mw, `alias ${quoteArg(target)} ${quoteArg(name)}`);
     return `✅ Alias **${name}** set for **${target}** in multiworld **${mw.name}** (usable in commands instead of the slot name).${serverReplies(replies)}`;
   },
 
@@ -943,7 +940,7 @@ const handlers = {
     const opt = String(ctx.options.option || '').trim();
     const value = String(ctx.options.value ?? '').trim();
     if (!opt || !value) throw new UserError('Provide option: and value:.');
-    const replies = await sayAdminFor(ctx, mw, null, `/option ${quoteArg(opt)} ${quoteArg(value)}`);
+    const replies = await consoleFor(ctx, mw, `option ${quoteArg(opt)} ${quoteArg(value)}`);
     return `✅ Server option **${opt}** set to **${value}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 
@@ -953,7 +950,7 @@ const handlers = {
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
     const item = String(ctx.options.item || '').trim();
     if (!item) throw new UserError('Provide item:.');
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send ${quoteArg(target)} ${quoteArg(item)}`);
+    const replies = await consoleFor(ctx, mw, `send ${quoteArg(target)} ${quoteArg(item)}`);
     return `✅ Sent **${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 
@@ -965,7 +962,7 @@ const handlers = {
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
     const item = String(ctx.options.item || '').trim();
     if (!item) throw new UserError('Provide item:.');
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send_multiple ${amount} ${quoteArg(target)} ${quoteArg(item)}`);
+    const replies = await consoleFor(ctx, mw, `send_multiple ${amount} ${quoteArg(target)} ${quoteArg(item)}`);
     return `✅ Sent **${amount}× ${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 
@@ -975,7 +972,7 @@ const handlers = {
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
     const location = String(ctx.options.location || '').trim();
     if (!location) throw new UserError('Provide location:.');
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send_location ${quoteArg(target)} ${quoteArg(location)}`);
+    const replies = await consoleFor(ctx, mw, `send_location ${quoteArg(target)} ${quoteArg(location)}`);
     return `✅ Sent out location **${location}** for **${target}** in multiworld **${mw.name}** (as if they checked it).${serverReplies(replies)}`;
   },
 
@@ -986,7 +983,7 @@ const handlers = {
     const target = slotsOfPlayer(ctx, ctx.options.player)[0];
     const what = String(ctx.options.target || '').trim();
     if (!what) throw new UserError('Provide target: (item name or location name).');
-    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/hint ${quoteArg(target)} ${quoteArg(what)}`);
+    const replies = await consoleFor(ctx, mw, `hint ${quoteArg(target)} ${quoteArg(what)}`);
     return `✅ Hint for **${what}** sent to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 

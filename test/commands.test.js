@@ -992,19 +992,19 @@ test('/release is host-only (PERMISSIONS) and always targets the given player', 
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setPlayer('222', { slot: 'Bob', game: 'ChecksFinder' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'] });
-  const said = [];
-  ctx.ap = { ...realAp, say: async (config, mw, slot, text) => { said.push([slot, text]); return { ok: true, replies: ['ok'] }; } };
+  const console = [];
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { console.push(cmd); return { ok: true, replies: ['ok'] }; } };
 
   // by @user
   ctx.options = { multiworld: 'g', player: '<@222>' };
   let out = await handleCommand('release', ctx);
   assert.match(out, /Released \*\*Bob\*\*/);
-  assert.deepEqual(said, [['Bob', '!release']]);
+  assert.deepEqual(console, ['release Bob']);
 
   // by slot name
   ctx.options = { multiworld: 'g', player: 'Bob' };
   await handleCommand('release', ctx);
-  assert.deepEqual(said[1], ['Bob', '!release']);
+  assert.deepEqual(console[1], 'release Bob');
 
   // unknown @user
   ctx.options = { multiworld: 'g', player: '<@999>' };
@@ -1194,41 +1194,41 @@ test('host console commands (/collect /alias /option /send /send-multiple /send-
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
   ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'], adminPassword: 'pw' });
-  const adminCalls = [];
-  ctx.ap = { ...realAp, sayAdmin: async (config, mw, slot, cmd) => { adminCalls.push([slot, cmd]); return { ok: true, replies: ['done'] }; } };
+  const consoleCalls = [];
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { consoleCalls.push(cmd); return { ok: true, replies: ['done'] }; } };
 
   ctx.options = { multiworld: 'g', player: 'Bob' };
   let out = await handleCommand('collect', ctx);
-  assert.deepEqual(adminCalls[0], ['Bob', '/collect Bob']);
+  assert.deepEqual(consoleCalls[0], 'collect Bob');
   assert.match(out, /Collected all remaining items for \*\*Bob\*\*/);
   assert.match(out, /Server: done/);
 
   ctx.options = { multiworld: 'g', player: '<@222>', name: 'Bobby' };
   out = await handleCommand('alias', ctx);
-  assert.deepEqual(adminCalls[1], ['Bob', '/alias Bob Bobby']);
+  assert.deepEqual(consoleCalls[1], 'alias Bob Bobby');
   assert.match(out, /Alias \*\*Bobby\*\* set for \*\*Bob\*\*/);
 
   ctx.options = { multiworld: 'g', option: 'hint_cost', value: '10' };
   out = await handleCommand('option', ctx);
-  assert.deepEqual(adminCalls[2], ['Alice', '/option hint_cost 10'], 'no player: -> first slot of the multiworld');
+  assert.deepEqual(consoleCalls[2], 'option hint_cost 10');
   assert.match(out, /option \*\*hint_cost\*\* set to \*\*10\*\*/);
 
   ctx.options = { multiworld: 'g', player: 'Bob', item: 'Progressive Sword' };
   out = await handleCommand('send', ctx);
-  assert.deepEqual(adminCalls[3], ['Bob', '/send Bob "Progressive Sword"'], 'names with spaces are quoted');
+  assert.deepEqual(consoleCalls[3], 'send Bob "Progressive Sword"', 'names with spaces are quoted');
   assert.match(out, /Sent \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
 
   ctx.options = { multiworld: 'g', player: 'Bob', item: 'Bombs', amount: 3 };
   await handleCommand('send-multiple', ctx);
-  assert.deepEqual(adminCalls[4], ['Bob', '/send_multiple 3 Bob Bombs']);
+  assert.deepEqual(consoleCalls[4], 'send_multiple 3 Bob Bombs');
 
   ctx.options = { multiworld: 'g', player: 'Bob', location: 'Tile 3' };
   await handleCommand('send-location', ctx);
-  assert.deepEqual(adminCalls[5], ['Bob', '/send_location Bob "Tile 3"']);
+  assert.deepEqual(consoleCalls[5], 'send_location Bob "Tile 3"');
 
   ctx.options = { multiworld: 'g', player: 'Bob', target: 'Progressive Sword' };
   out = await handleCommand('hint', ctx);
-  assert.deepEqual(adminCalls[6], ['Bob', '/hint Bob "Progressive Sword"']);
+  assert.deepEqual(consoleCalls[6], 'hint Bob "Progressive Sword"');
   assert.match(out, /Hint for \*\*Progressive Sword\*\* sent to \*\*Bob\*\*/);
 
   // unknown player

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveSeed, slugify, saveApworld, listApworlds, installApworlds, parseItemSends, parseConnectionEvents, parseConnectionEventsText, stagePlayers, multiworldDir, ensureApRequirements, apRequirementsPath, extractPlayerFiles, probe, say, sayAdmin, closeProbeDaemon, startMultiworld, logTail, isPortListening, waitForPort } from '../src/ap/manager.js';
+import { resolveSeed, slugify, saveApworld, listApworlds, installApworlds, parseItemSends, parseConnectionEvents, parseConnectionEventsText, stagePlayers, multiworldDir, ensureApRequirements, apRequirementsPath, extractPlayerFiles, probe, say, consoleCommand, closeProbeDaemon, stopMultiworld, startMultiworld, logTail, isPortListening, waitForPort } from '../src/ap/manager.js';
 import { Store } from '../src/store.js';
 import { buildZip } from './zip.js';
 
@@ -294,49 +294,52 @@ test('startMultiworld binds the AP server to 0.0.0.0 (reachable via docker-publi
   assert.match(args, /--port 38281/);
 });
 
-test('startMultiworld enables release+collect mode and sets a stable generated server password for !admin', async () => {
+test('startMultiworld enables release mode but no server password / collect mode (console commands need neither)', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-start2-'));
   const apDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-apdir2-'));
   const marker = path.join(dataDir, 'args.txt');
   const fakePython = path.join(dataDir, 'fake-python');
-  fs.writeFileSync(fakePython, `#!/bin/sh\necho "$@" >> "${marker}"\necho --- >> "${marker}"\n`);
+  fs.writeFileSync(fakePython, `#!/bin/sh\necho "$@" > "${marker}"\n`);
   fs.chmodSync(fakePython, 0o755);
   const config = { dataDir, apDir, apPython: fakePython };
   const multidata = path.join(dataDir, 'game.archipelago');
   fs.writeFileSync(multidata, 'x');
   const mw = { name: 'mw2', multidata, password: null };
   startMultiworld(config, null, mw, 38282);
-  startMultiworld(config, null, mw, 38283); // restart keeps the same password
   for (let i = 0; i < 50 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 20));
-  await new Promise((r) => setTimeout(r, 100));
   const args = fs.readFileSync(marker, 'utf8');
   assert.match(args, /--release_mode enabled/);
-  assert.match(args, /--collect_mode enabled/);
-  const pwMatches = args.match(/--server_password (\S+)/g) || [];
-  assert.equal(pwMatches.length, 2);
-  assert.equal(pwMatches[0], pwMatches[1], 'admin password is stable across restarts');
-  assert.ok(mw.adminPassword.length >= 20);
-  assert.ok(args.includes(`--server_password ${mw.adminPassword}`));
+  assert.doesNotMatch(args, /--collect_mode/);
+  assert.doesNotMatch(args, /--server_password/, 'no !admin, so no server password is set');
+  assert.equal(mw.adminPassword, undefined);
 });
 
-test('sayAdmin logs in via !admin and then runs the console command as the given slot', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-admin-'));
-  const script = path.join(dir, 'fake-probe.mjs');
-  const reqLog = path.join(dir, 'reqs.txt');
-  fs.writeFileSync(script, `import readline from 'node:readline';\nimport fs from 'node:fs';\nconst rl = readline.createInterface({ input: process.stdin });\nrl.on('line', (line) => {\n  const req = JSON.parse(line);\n  fs.appendFileSync(${JSON.stringify(reqLog)}, req.text + '\\n');\n  if (req.text.startsWith('!admin login')) console.log(JSON.stringify({ ok: true, replies: ['Login successful. You can now issue server side commands.'] }));\n  else console.log(JSON.stringify({ ok: true, replies: ['Set option hint_cost to 10'] }));\n});\n`);
-  const config = { dataDir: dir, apPython: process.execPath, apProbeScript: script, apVersion: '0.6.9' };
-  const mw = { name: 'g3', port: 39993, adminPassword: 'secret-pw' };
+test('consoleCommand writes the command to the server stdin and collects the reply from the log tail', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-console-'));
+  const apDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-apdir3-'));
+  // fake MultiServer: echoes each stdin line to stdout (which the bridge
+  // redirects into server.log), prefixed like a console reply
+  const fakePython = path.join(dataDir, 'fake-server');
+  fs.writeFileSync(fakePython, '#!/bin/sh\nwhile IFS= read -r line; do echo "reply: $line"; done\n');
+  fs.chmodSync(fakePython, 0o755);
+  const config = { dataDir, apDir, apPython: fakePython };
+  const multidata = path.join(dataDir, 'game.archipelago');
+  fs.writeFileSync(multidata, 'x');
+  const mw = { name: 'g5', multidata, password: null };
+  startMultiworld(config, null, mw, 39595);
   try {
-    const res = await sayAdmin(config, mw, 'Alice', '/option hint_cost 10');
-    assert.deepEqual(res.replies, ['Set option hint_cost to 10'], 'login success noise is dropped');
-    const reqs = fs.readFileSync(reqLog, 'utf8').trim().split('\n');
-    assert.deepEqual(reqs, ['!admin login secret-pw', '!admin /option hint_cost 10']);
+    const logFile = path.join(multiworldDir(config, mw), 'server.log');
+    fs.writeFileSync(logFile, 'old log line\n'); // pre-existing content must not be returned
+    const res = await consoleCommand(config, mw, 'option hint_cost 10', 3000);
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.replies, ['reply: /option hint_cost 10']);
+    assert.ok(!res.replies.join(' ').includes('old log line'));
   } finally {
-    closeProbeDaemon(mw);
+    stopMultiworld(config, mw);
   }
 });
 
-test('sayAdmin fails clearly when the multiworld has no admin password', async () => {
-  const config = { dataDir: os.tmpdir(), apPython: process.execPath, apProbeScript: 'x', apVersion: '0.6.9' };
-  await assert.rejects(() => sayAdmin(config, { name: 'g4', port: 39994 }, 'Alice', '/option x 1'), /no admin password/);
+test('consoleCommand fails clearly when the server process is not running in this bridge', async () => {
+  const config = { dataDir: os.tmpdir(), apDir: os.tmpdir() };
+  await assert.rejects(() => consoleCommand(config, { name: 'nope' }, 'option x 1'), /not running in this bridge/);
 });

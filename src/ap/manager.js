@@ -254,19 +254,16 @@ export function startMultiworld(config, db, mw, port) {
     '--port', String(port),
     '--auto_shutdown', '0',
     '--loglevel', 'info',
-    '--release_mode', 'enabled', // lets the bridge send !release as the target slot
-    '--collect_mode', 'enabled', // same for the host /collect <player> console command
+    '--release_mode', 'enabled', // lets players /unregister release their own removed slots via !release
   ];
-  // Remote admin (!admin) needs a server password; the bridge generates one
-  // per multiworld and keeps it in the mw record (never sent to Discord).
-  if (!mw.adminPassword) mw.adminPassword = crypto.randomBytes(24).toString('base64url');
-  args.push('--server_password', mw.adminPassword);
   if (multiServerSupportsLogtime(config)) args.push('--logtime');
   if (mw.password) args.push('--password', mw.password);
   const child = spawn(config.apPython, args, {
     cwd: config.apDir,
     env: apEnv(config, mw),
-    stdio: ['ignore', logStream, logStream],
+    // stdin stays a pipe: host console commands (/send, /option, ...) are
+    // written there by consoleCommand(); stdout/stderr go to the log file
+    stdio: ['pipe', logStream, logStream],
     detached: false,
   });
   child.unref();
@@ -453,14 +450,39 @@ export async function say(config, mw, slotName, text) {
   return response;
 }
 
-// Runs a server console command (e.g. "/send Bob Sword") via remote admin:
-// "!admin login <server_password>" then "!admin <command>", both as the given
-// slot over the persistent probe daemon. The "Login successful" reply is
-// dropped; errors are kept.
-export async function sayAdmin(config, mw, slotName, command) {
-  if (!mw.adminPassword) throw new Error('this multiworld has no admin password; restart its server with the current bridge first');
-  const login = await say(config, mw, slotName, `!admin login ${mw.adminPassword}`);
-  const res = await say(config, mw, slotName, `!admin ${command}`);
-  const replies = [...(login.replies || []), ...(res.replies || [])].filter((r) => !/^Login successful/i.test(r));
-  return { ok: true, slot: slotName, replies };
+// Runs a server console command (e.g. "send Bob Sword") on the multiworld's
+// MultiServer process via its stdin — the same console a human would use, so
+// nothing is attributed to a player slot in chat (unlike "!admin <cmd>",
+// which the server broadcasts as "<slot>: !admin <cmd>"). Console replies are
+// printed to stdout, which the bridge redirects into server.log; the new tail
+// lines after the command are collected and returned as the reply.
+export async function consoleCommand(config, mw, command, waitMs = 2000) {
+  const child = runningServers.get(mw.name);
+  if (!child || !child.stdin || !child.stdin.writable) {
+    throw new Error(`The server process for "${mw.name}" is not running in this bridge process (restart it with /start).`);
+  }
+  const logFile = path.join(multiworldDir(config, mw), 'server.log');
+  let lastSize = null;
+  try { lastSize = fs.statSync(logFile).size; } catch { /* no log yet */ }
+  child.stdin.write(`/${command}\n`);
+  const deadline = Date.now() + waitMs;
+  let lastGrow = Date.now();
+  let tail = '';
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+    let size;
+    try { size = fs.statSync(logFile).size; } catch { continue; }
+    if (lastSize === null) { lastSize = size; continue; } // skip pre-existing log content
+    if (size > lastSize) {
+      const fd = fs.openSync(logFile, 'r');
+      const buf = Buffer.alloc(size - lastSize);
+      fs.readSync(fd, buf, 0, buf.length, lastSize);
+      fs.closeSync(fd);
+      tail += buf.toString('utf8');
+      lastSize = size;
+      lastGrow = Date.now();
+    } else if (tail && Date.now() - lastGrow > 400) break; // reply settled
+  }
+  const replies = tail.split('\n').map((l) => l.trim()).filter(Boolean);
+  return { ok: true, replies };
 }
