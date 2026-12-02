@@ -29,6 +29,9 @@ export function loadConfig(env = process.env) {
     // guild commands (instant updates there). Does not restrict where the app
     // answers — DMs and other guilds work regardless.
     discordGuildIds: (env.DISCORD_GUILD_ID || '').split(',').map((s) => s.trim()).filter(Boolean),
+    // Optional dedicated channel where a running log of item sends from every
+    // running multiworld is posted (null = disabled).
+    logChannelId: env.DISCORD_LOG_CHANNEL_ID || null,
     port: Number(env.PORT || 3000),
     dataDir: path.resolve(env.DATA_DIR || './data'),
     apDir,

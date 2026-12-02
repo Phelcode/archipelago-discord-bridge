@@ -33,6 +33,7 @@ Roles are assigned by Discord ID:
 - Stats/hints probing goes through a **persistent per-multiworld probe daemon** (`scripts/ap_probe.py --daemon`, managed in `src/ap/manager.js`): one websocket per player slot, kept open, so the AP server only broadcasts join/leave notices when a daemon starts or a socket drops — not on every poll.
 - Standalone monitor tool: `scripts/ap_probe.py --mode overview --port <port> [--password ...] --slots <one-slot-name>` connects **once** and reports room info plus every slot's hints and client status (datastorage reads are global). Per-slot check counts still need per-slot connections (`--mode stats`, via the daemon); unlocks come from the server log.
 - Item unlocks need no websocket at all: the watcher (`src/watcher.js`) tails each game's MultiServer log (every send is logged with a timestamp) and DMs players who ran `/block` when new items are sent to them; `/received` reads the same log. Only games with a blocked player are tailed, and only the recipient's last-seen index advances (keeps `/received scope: new` accurate).
+- Optional **running log channel**: with `DISCORD_LOG_CHANNEL_ID` set, the log feed (`src/logfeed.js`) tails each running multiworld's MultiServer log on the same poll interval and posts every new item send ("**sender** sent **item** to **receiver** (location)") to that dedicated channel, batched per poll — a running log of checks the group can scroll back through to see progress since their last session. Only sends are forwarded (no chat/join/leave noise); on a bridge restart the feed resumes at the end of the log rather than replaying old sessions.
 - `/start` runs Archipelago's `Generate.py` first if the multiworld hasn't been
   generated yet (seed from the `/setup-multiworld` form, random if empty), producing a
   `.archipelago` multidata archive, then launches `MultiServer.py` for it;
@@ -184,7 +185,8 @@ npm start         # requires the env vars; AP_DIR/AP_PYTHON point at an
 Layout: `src/index.js` (entrypoint: health server + discord.js client login and
 command registration), `src/discord/` (discord.js client + interaction dispatch,
 permissions, command handlers), `src/ap/manager.js`
-(Archipelago process management), `scripts/ap_probe.py` (spectator probe),
+(Archipelago process management), `src/watcher.js` (blocked-player DMs),
+`src/logfeed.js` (running log channel feed), `scripts/ap_probe.py` (spectator probe),
 `scripts/entrypoint.sh` + `Dockerfile` (self-updating container that also
 clones/updates Archipelago at boot), `docker/requirements-ap.txt` (Archipelago's
 Python dependencies).

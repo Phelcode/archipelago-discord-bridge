@@ -7,6 +7,7 @@ import { Store } from './store.js';
 import { createDiscordClient } from './discord/client.js';
 import { scheduleCommandRegistration, COMMAND_DEFINITIONS } from './discord/commands.js';
 import { startWatcher } from './watcher.js';
+import { startLogFeed } from './logfeed.js';
 import * as ap from './ap/manager.js';
 
 function createHealthServer(config) {
@@ -88,6 +89,17 @@ async function main() {
   await client.login(config.discordToken);
   startWatcher(config, db, ap, (userId, text) => client.users.send(userId, text), config.watchIntervalMs);
   console.log(`[watch] polling running games every ${config.watchIntervalMs}ms for blocked-player item DMs`);
+  if (config.logChannelId) {
+    const postToLogChannel = async (text) => {
+      const channel = await client.channels.fetch(config.logChannelId);
+      if (!channel || typeof channel.send !== 'function') {
+        throw new Error(`DISCORD_LOG_CHANNEL_ID ${config.logChannelId} is not a text channel the bot can send to`);
+      }
+      await channel.send(text);
+    };
+    startLogFeed(config, db, ap, postToLogChannel, config.watchIntervalMs);
+    console.log(`[logfeed] posting new item sends from running multiworlds to log channel ${config.logChannelId} every ${config.watchIntervalMs}ms`);
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
