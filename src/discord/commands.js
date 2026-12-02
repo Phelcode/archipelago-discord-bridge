@@ -44,29 +44,9 @@ export const COMMAND_DEFINITIONS = [
     ],
   },
   {
-    name: 'release',
-    description: '[host] Release a player (like AP !release): sends out all their remaining items',
-    options: [
-      { name: 'player', description: 'Slot name or @user to release', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'collect',
-    description: '[host] Collect a player\'s remaining items to themselves (AP console /collect)',
-    options: [
-      { name: 'player', description: 'Slot name or @user to collect for', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'alias',
-    description: '[host] Set a player\'s alias (AP console /alias); usable in commands instead of the slot name',
-    options: [
-      { name: 'player', description: 'Slot name or @user to alias', type: STRING, required: true },
-      { name: 'name', description: 'The alias to set', type: STRING, required: true },
-      multiworldOption(false),
-    ],
+    name: 'player',
+    description: '[host] Player-targeted server command (release/collect/alias/hint/send/send-location; opens a form)',
+    options: [],
   },
   {
     name: 'option',
@@ -74,43 +54,6 @@ export const COMMAND_DEFINITIONS = [
     options: [
       { name: 'option', description: 'Option name', type: STRING, required: true },
       { name: 'value', description: 'Option value', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'send',
-    description: '[host] Send an item to a player (AP console /send)',
-    options: [
-      { name: 'player', description: 'Slot name or @user to receive the item', type: STRING, required: true },
-      { name: 'item', description: 'Item name', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'send-multiple',
-    description: '[host] Send several of an item to a player (AP console /send_multiple)',
-    options: [
-      { name: 'amount', description: 'How many of the item', type: INTEGER, required: true },
-      { name: 'player', description: 'Slot name or @user to receive the items', type: STRING, required: true },
-      { name: 'item', description: 'Item name', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'send-location',
-    description: '[host] Send out a location for a player, as if they checked it (AP console /send_location)',
-    options: [
-      { name: 'player', description: 'Slot name or @user whose location to send out', type: STRING, required: true },
-      { name: 'location', description: 'Location name', type: STRING, required: true },
-      multiworldOption(false),
-    ],
-  },
-  {
-    name: 'hint',
-    description: '[host] Send a hint for an item or location to a player (AP console /hint)',
-    options: [
-      { name: 'player', description: 'Slot name or @user to hint for', type: STRING, required: true },
-      { name: 'target', description: 'Item name or location name to hint', type: STRING, required: true },
       multiworldOption(false),
     ],
   },
@@ -333,14 +276,8 @@ export const PERMISSIONS = {
   register: 'all',
   unregister: 'all',
   profile: 'all',
-  release: 'host',
-  collect: 'host',
-  alias: 'host',
+  player: 'host',
   option: 'host',
-  send: 'host',
-  'send-multiple': 'host',
-  'send-location': 'host',
-  hint: 'host',
   players: 'all',
   'setup-multiworld': 'host',
   'upload-apworld': 'host',
@@ -364,11 +301,13 @@ export const MODAL_REGISTER = 'bridge_register';
 export const MODAL_UPLOAD_APWORLD = 'bridge_upload_apworld';
 export const MODAL_SETUP_MULTIWORLD = 'bridge_setup_multiworld';
 export const MODAL_APP_ADMIN = 'bridge_app_admin';
+export const MODAL_PLAYER = 'bridge_player';
 export const MODAL_PERMISSIONS = {
   [MODAL_REGISTER]: 'all',
   [MODAL_UPLOAD_APWORLD]: 'host',
   [MODAL_SETUP_MULTIWORLD]: 'host',
   [MODAL_APP_ADMIN]: 'owner',
+  [MODAL_PLAYER]: 'host',
 };
 
 const fileUploadField = (customId, labelText) =>
@@ -376,10 +315,11 @@ const fileUploadField = (customId, labelText) =>
     .setLabel(labelText)
     .setDescription('Upload the file here')
     .setFileUploadComponent(new FileUploadBuilder().setCustomId(customId).setMinValues(1).setMaxValues(1).setRequired(true));
-const textField = (customId, labelText, { required = true, maxLength = 100 } = {}) =>
-  new LabelBuilder()
-    .setLabel(labelText)
-    .setTextInputComponent(new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength));
+const textField = (customId, labelText, { required = true, maxLength = 100, description } = {}) => {
+  const label = new LabelBuilder().setLabel(labelText);
+  if (description) label.setDescription(description);
+  return label.setTextInputComponent(new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength));
+};
 
 export function registerModal() {
   return new ModalBuilder()
@@ -423,12 +363,26 @@ export function appAdminModal() {
     );
 }
 
+export function playerModal() {
+  return new ModalBuilder()
+    .setCustomId(MODAL_PLAYER)
+    .setTitle('Player server command')
+    .addLabelComponents(
+      textField('player', 'Player (slot name or @user)'),
+      textField('action', 'Action', { description: 'release, collect, alias, hint, send, send-location' }),
+      textField('argument', 'Argument (optional)', { required: false, description: 'Alias / item / location / hint target, per action' }),
+      textField('amount', 'Amount (optional; send only, 1-100)', { required: false }),
+      textField('multiworld', 'Multiworld (optional)', { required: false }),
+    );
+}
+
 // Commands that always answer with a modal (forms support file uploads).
 export const ALWAYS_MODAL = {
   register: registerModal,
   'upload-apworld': uploadApworldModal,
   'setup-multiworld': setupGameModal,
   'app-admin': appAdminModal,
+  player: playerModal,
 };
 
 const STATUS_NAMES = { 0: 'offline', 5: 'connected', 10: 'ready', 20: 'playing', 30: 'goal reached' };
@@ -440,14 +394,8 @@ export const COMMAND_SUMMARIES = {
   register: 'Register a world/slot (upload your .yaml in the form); repeat for more; multiworld: auto-joins it',
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
   profile: 'Your role/registration; set private or public replies',
-  release: '[host] Release a player (AP !release) — sends out all their remaining items',
-  collect: '[host] Collect a player\'s remaining items to themselves (AP console /collect)',
-  alias: '[host] Set a player\'s alias (AP console /alias)',
+  player: '[host] Player-targeted server command (form: release/collect/alias/hint/send/send-location)',
   option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
-  send: '[host] Send an item to a player (AP console /send)',
-  'send-multiple': '[host] Send several of an item to a player (AP console /send_multiple)',
-  'send-location': '[host] Send out a location for a player (AP console /send_location)',
-  hint: '[host] Send a hint for an item/location to a player (AP console /hint)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
   'setup-multiworld': '[host] Create a multiworld (opens a form)',
   'upload-apworld': '[host] Upload a .apworld (usable in every multiworld; opens a form)',
@@ -718,7 +666,7 @@ const handlers = {
         '4. `/start multiworld: <name>` — generates the multiworld and starts the server',
         '5. `/stop multiworld:` stops it, `/delete-multiworld multiworld:` removes it',
         '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
-        '7. Server commands on the running multiworld: `/option`, `/alias`, `/collect`, `/send`, `/send-multiple`, `/send-location`, `/hint` — all target a player: and run as AP console commands',
+        '7. Server commands on the running multiworld: `/player` (form: release/collect/alias/hint/send/send-location) and `/option` — run as AP console commands',
       );
     } else if (ctx.db.getPlayer(ctx.userId)) {
       lines.push(
@@ -924,35 +872,51 @@ const handlers = {
     return lines.join('\n');
   },
 
-  async release(ctx) {
-    // Host-only is enforced by PERMISSIONS before this handler runs.
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+  // One form for all player-targeted server console commands (host-only via
+  // PERMISSIONS). The action maps to the AP console verb; send with amount>1
+  // becomes /send_multiple. Everything runs on the server stdin console.
+  async player(ctx) {
+    const f = ctx.modal?.fields || {};
+    const action = String(f.action || '').trim().toLowerCase();
+    const actions = ['release', 'collect', 'alias', 'hint', 'send', 'send-location'];
+    if (!actions.includes(action)) throw new UserError(`action must be one of: ${actions.join(', ')}.`);
+    if (action === 'hint' && !ctx.config.hintsEnabled) throw new UserError('Hints are disabled on this bridge (HINTS_ENABLED=false).');
+    const mw = resolveMultiworld(ctx, String(f.multiworld || '').trim() || ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const slots = slotsOfPlayer(ctx, ctx.options.player);
+    const slots = slotsOfPlayer(ctx, String(f.player || '').trim());
+    const arg = String(f.argument || '').trim();
+    const amountRaw = String(f.amount || '').trim();
+    let amount = 1;
+    if (amountRaw) {
+      amount = Number(amountRaw);
+      if (action !== 'send' || !Number.isInteger(amount) || amount < 1 || amount > 100) {
+        throw new UserError('amount: only valid with action send, as an integer 1-100.');
+      }
+    }
+    if (['alias', 'hint', 'send', 'send-location'].includes(action) && !arg) {
+      throw new UserError(`action "${action}" needs the argument field (alias/item/location/target).`);
+    }
     const replies = [];
     for (const slot of slots) {
-      replies.push(...await consoleFor(ctx, mw, `release ${quoteArg(slot)}`));
+      const cmd =
+        action === 'release' ? `release ${quoteArg(slot)}` :
+        action === 'collect' ? `collect ${quoteArg(slot)}` :
+        action === 'alias' ? `alias ${quoteArg(slot)} ${quoteArg(arg)}` :
+        action === 'hint' ? `hint ${quoteArg(slot)} ${quoteArg(arg)}` :
+        action === 'send-location' ? `send_location ${quoteArg(slot)} ${quoteArg(arg)}` :
+        amount > 1 ? `send_multiple ${amount} ${quoteArg(slot)} ${quoteArg(arg)}` :
+        `send ${quoteArg(slot)} ${quoteArg(arg)}`;
+      replies.push(...await consoleFor(ctx, mw, cmd));
     }
-    const reply = replies.length ? `\nServer: ${replies.join(' ')}` : '';
-    return `✅ Released ${slots.map((s2) => `**${s2}**`).join(', ')} in multiworld **${mw.name}** — all their remaining items are sent out.${reply}`;
-  },
-
-  async collect(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const replies = await consoleFor(ctx, mw, `collect ${quoteArg(target)}`);
-    return `✅ Collected all remaining items for **${target}** in multiworld **${mw.name}** (sent out to them).${serverReplies(replies)}`;
-  },
-
-  async alias(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const name = String(ctx.options.name || '').trim();
-    if (!name) throw new UserError('Provide the alias with name:.');
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const replies = await consoleFor(ctx, mw, `alias ${quoteArg(target)} ${quoteArg(name)}`);
-    return `✅ Alias **${name}** set for **${target}** in multiworld **${mw.name}** (usable in commands instead of the slot name).${serverReplies(replies)}`;
+    const verb = {
+      release: `Released ${slots.map((s) => `**${s}**`).join(', ')} — all remaining items are sent out`,
+      collect: `Collected all remaining items for ${slots.map((s) => `**${s}**`).join(', ')} (sent to them)`,
+      alias: `Set alias **${arg}** for ${slots.map((s) => `**${s}**`).join(', ')}`,
+      hint: `Sent hint for **${arg}** to ${slots.map((s) => `**${s}**`).join(', ')}`,
+      send: `Sent ${amount > 1 ? `**${amount}× ` : ''}**${arg}** to ${slots.map((s) => `**${s}**`).join(', ')}`,
+      'send-location': `Sent out location **${arg}** for ${slots.map((s) => `**${s}**`).join(', ')} (as if checked)`,
+    }[action];
+    return `✅ ${verb} in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 
   async option(ctx) {
@@ -965,48 +929,7 @@ const handlers = {
     return `✅ Server option **${opt}** set to **${value}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
 
-  async send(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const item = String(ctx.options.item || '').trim();
-    if (!item) throw new UserError('Provide item:.');
-    const replies = await consoleFor(ctx, mw, `send ${quoteArg(target)} ${quoteArg(item)}`);
-    return `✅ Sent **${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
-  },
 
-  async 'send-multiple'(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const amount = Number(ctx.options.amount);
-    if (!Number.isInteger(amount) || amount < 1) throw new UserError('amount: must be a positive integer.');
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const item = String(ctx.options.item || '').trim();
-    if (!item) throw new UserError('Provide item:.');
-    const replies = await consoleFor(ctx, mw, `send_multiple ${amount} ${quoteArg(target)} ${quoteArg(item)}`);
-    return `✅ Sent **${amount}× ${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
-  },
-
-  async 'send-location'(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const location = String(ctx.options.location || '').trim();
-    if (!location) throw new UserError('Provide location:.');
-    const replies = await consoleFor(ctx, mw, `send_location ${quoteArg(target)} ${quoteArg(location)}`);
-    return `✅ Sent out location **${location}** for **${target}** in multiworld **${mw.name}** (as if they checked it).${serverReplies(replies)}`;
-  },
-
-  async hint(ctx) {
-    if (!ctx.config.hintsEnabled) throw new UserError('Hints are disabled on this bridge (HINTS_ENABLED=false).');
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
-    const what = String(ctx.options.target || '').trim();
-    if (!what) throw new UserError('Provide target: (item name or location name).');
-    const replies = await consoleFor(ctx, mw, `hint ${quoteArg(target)} ${quoteArg(what)}`);
-    return `✅ Hint for **${what}** sent to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
-  },
 
   async players(ctx) {
     const blockedTag = (userId) => (ctx.db.getPreference(userId).blocked ? ' 🔒 blocked' : '');
@@ -1279,5 +1202,6 @@ export async function handleModal(customId, ctx) {
   if (customId === MODAL_UPLOAD_APWORLD) return handlers['upload-apworld'](ctx);
   if (customId === MODAL_SETUP_MULTIWORLD) return handlers['setup-multiworld'](ctx);
   if (customId === MODAL_APP_ADMIN) return handlers['app-admin'](ctx);
+  if (customId === MODAL_PLAYER) return handlers.player(ctx);
   throw new UserError('Unknown form.');
 }

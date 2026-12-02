@@ -7,8 +7,8 @@ import { Store } from '../src/store.js';
 import {
   handleCommand, handleModal, UserError,
   globalCommandPayload, guildCommandPayload, registerAllCommands,
-  registerModal, uploadApworldModal, setupGameModal, appAdminModal, scheduleCommandRegistration, payloadHash,
-  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
+  registerModal, uploadApworldModal, setupGameModal, appAdminModal, playerModal, scheduleCommandRegistration, payloadHash,
+  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_PLAYER, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
 import { buildZip } from './zip.js';
 
@@ -539,6 +539,7 @@ test('form commands take no inline options and always open a modal', () => {
     'upload-apworld': MODAL_UPLOAD_APWORLD,
     'setup-multiworld': MODAL_SETUP_MULTIWORLD,
     'app-admin': MODAL_APP_ADMIN,
+    player: MODAL_PLAYER,
   };
   for (const [name, customId] of Object.entries(expectedModal)) {
     assert.ok(ALWAYS_MODAL[name], `${name} is always-modal`);
@@ -582,6 +583,12 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   assert.equal(admin.custom_id, 'bridge_app_admin');
   for (const id of ['guilds', 'log_channel', 'hosts']) {
     assert.ok(admin.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `app-admin modal has ${id}`);
+  }
+
+  const pl = playerModal().toJSON();
+  assert.equal(pl.custom_id, 'bridge_player');
+  for (const id of ['player', 'action', 'argument', 'amount', 'multiworld']) {
+    assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has ${id}`);
   }
 });
 
@@ -1004,39 +1011,74 @@ test('all command/option/choice names and descriptions fit Discord limits', () =
   for (const d of COMMAND_DEFINITIONS) check(d, d.name);
 });
 
-test('/release is host-only (PERMISSIONS) and always targets the given player', async () => {
-  assert.equal(PERMISSIONS.release, 'host');
-  const byName = Object.fromEntries(COMMAND_DEFINITIONS.map((d) => [d.name, d]));
-  const playerOpt = byName.release.options.find((o) => o.name === 'player');
-  assert.equal(playerOpt.required, true, 'player: has no default — must be given');
-
+test('/player is host-only and its form maps each action to the right console command', async () => {
+  assert.equal(PERMISSIONS.player, 'host');
+  assert.ok(!PERMISSIONS.release && !PERMISSIONS.send && !PERMISSIONS.hint, 'old per-action commands are gone');
   const ctx = makeCtx();
-  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
-  ctx.db.setPlayer('222', { slot: 'Bob', game: 'ChecksFinder' });
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'] });
   const console = [];
-  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { console.push(cmd); return { ok: true, replies: ['ok'] }; } };
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { console.push(cmd); return { ok: true, replies: ['done'] }; } };
+  const form = (fields) => { ctx.modal = { fields, files: {} }; };
 
-  // by @user
-  ctx.options = { multiworld: 'g', player: '<@222>' };
-  let out = await handleCommand('release', ctx);
+  form({ player: 'Bob', action: 'release', multiworld: 'g' });
+  let out = await handleCommand('player', ctx);
+  assert.deepEqual(console[0], 'release Bob');
   assert.match(out, /Released \*\*Bob\*\*/);
-  assert.deepEqual(console, ['release Bob']);
+  assert.match(out, /Server: done/);
 
-  // by slot name
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  await handleCommand('release', ctx);
-  assert.deepEqual(console[1], 'release Bob');
+  form({ player: '<@222>', action: 'collect', multiworld: 'g' });
+  await handleCommand('player', ctx);
+  assert.deepEqual(console[1], 'collect Bob', '@user resolves to the slot');
 
-  // unknown @user
-  ctx.options = { multiworld: 'g', player: '<@999>' };
-  await assert.rejects(() => handleCommand('release', ctx), /No registered player/);
+  form({ player: 'Bob', action: 'alias', argument: 'Bobby', multiworld: 'g' });
+  out = await handleCommand('player', ctx);
+  assert.deepEqual(console[2], 'alias Bob Bobby');
+  assert.match(out, /alias \*\*Bobby\*\* for \*\*Bob\*\*/);
+
+  form({ player: 'Bob', action: 'send', argument: 'Progressive Sword', multiworld: 'g' });
+  await handleCommand('player', ctx);
+  assert.deepEqual(console[3], 'send Bob "Progressive Sword"', 'names with spaces are quoted');
+
+  form({ player: 'Bob', action: 'send', argument: 'Bombs', amount: '3', multiworld: 'g' });
+  out = await handleCommand('player', ctx);
+  assert.deepEqual(console[4], 'send_multiple 3 Bob Bombs');
+  assert.match(out, /\*\*3× \*\*Bombs\*\*|3× \*\*Bombs\*\*/);
+
+  form({ player: 'Bob', action: 'send-location', argument: 'Tile 3', multiworld: 'g' });
+  await handleCommand('player', ctx);
+  assert.deepEqual(console[5], 'send_location Bob "Tile 3"');
+
+  form({ player: 'Bob', action: 'hint', argument: 'Progressive Sword', multiworld: 'g' });
+  out = await handleCommand('player', ctx);
+  assert.deepEqual(console[6], 'hint Bob "Progressive Sword"');
+  assert.match(out, /hint for \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
+
+  // validation
+  form({ player: 'Bob', action: 'explode', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /action must be one of/);
+  form({ player: 'Bob', action: 'send', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /needs the argument field/);
+  form({ player: 'Bob', action: 'release', amount: '5', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /amount: only valid with action send/);
+  form({ player: '<@999>', action: 'release', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /No registered player/);
 
   // not running
-  ctx.db.getMultiworld('g').status = 'stopped';
-  ctx.db.setMultiworld('g', ctx.db.getMultiworld('g'));
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  await assert.rejects(() => handleCommand('release', ctx), /not running/);
+  const g = ctx.db.getMultiworld('g');
+  g.status = 'stopped';
+  ctx.db.setMultiworld('g', g);
+  form({ player: 'Bob', action: 'release', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /not running/);
+  g.status = 'running';
+  ctx.db.setMultiworld('g', g);
+
+  // hints disabled
+  ctx.config.hintsEnabled = false;
+  form({ player: 'Bob', action: 'hint', argument: 'x', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('player', ctx), /HINTS_ENABLED=false/);
+  ctx.config.hintsEnabled = true;
 });
 
 test('/players game: shows live connection status for a running game (single overview probe)', async () => {
@@ -1208,67 +1250,21 @@ test('/players multiworld: marks only real game connections as connected (probe 
   assert.match(out, /Bob.*— offline/);
 });
 
-test('host console commands (/collect /alias /option /send /send-multiple /send-location /hint) are host-only and run via !admin', async () => {
-  for (const name of ['collect', 'alias', 'option', 'send', 'send-multiple', 'send-location', 'hint']) {
-    assert.equal(PERMISSIONS[name], 'host', `/${name} must be host-only`);
-  }
+test('/option is host-only and runs on the server console', async () => {
+  assert.equal(PERMISSIONS.option, 'host');
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
-  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
-  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'], adminPassword: 'pw' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
   const consoleCalls = [];
-  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { consoleCalls.push(cmd); return { ok: true, replies: ['done'] }; } };
-
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  let out = await handleCommand('collect', ctx);
-  assert.deepEqual(consoleCalls[0], 'collect Bob');
-  assert.match(out, /Collected all remaining items for \*\*Bob\*\*/);
-  assert.match(out, /Server: done/);
-
-  ctx.options = { multiworld: 'g', player: '<@222>', name: 'Bobby' };
-  out = await handleCommand('alias', ctx);
-  assert.deepEqual(consoleCalls[1], 'alias Bob Bobby');
-  assert.match(out, /Alias \*\*Bobby\*\* set for \*\*Bob\*\*/);
-
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { consoleCalls.push(cmd); return { ok: true, replies: ['Set option hint_cost to 10'] }; } };
   ctx.options = { multiworld: 'g', option: 'hint_cost', value: '10' };
-  out = await handleCommand('option', ctx);
-  assert.deepEqual(consoleCalls[2], 'option hint_cost 10');
+  const out = await handleCommand('option', ctx);
+  assert.deepEqual(consoleCalls, ['option hint_cost 10']);
   assert.match(out, /option \*\*hint_cost\*\* set to \*\*10\*\*/);
+  assert.match(out, /Server: Set option hint_cost to 10/);
 
-  ctx.options = { multiworld: 'g', player: 'Bob', item: 'Progressive Sword' };
-  out = await handleCommand('send', ctx);
-  assert.deepEqual(consoleCalls[3], 'send Bob "Progressive Sword"', 'names with spaces are quoted');
-  assert.match(out, /Sent \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
-
-  ctx.options = { multiworld: 'g', player: 'Bob', item: 'Bombs', amount: 3 };
-  await handleCommand('send-multiple', ctx);
-  assert.deepEqual(consoleCalls[4], 'send_multiple 3 Bob Bombs');
-
-  ctx.options = { multiworld: 'g', player: 'Bob', location: 'Tile 3' };
-  await handleCommand('send-location', ctx);
-  assert.deepEqual(consoleCalls[5], 'send_location Bob "Tile 3"');
-
-  ctx.options = { multiworld: 'g', player: 'Bob', target: 'Progressive Sword' };
-  out = await handleCommand('hint', ctx);
-  assert.deepEqual(consoleCalls[6], 'hint Bob "Progressive Sword"');
-  assert.match(out, /Hint for \*\*Progressive Sword\*\* sent to \*\*Bob\*\*/);
-
-  // unknown player
-  ctx.options = { multiworld: 'g', player: '<@999>' };
-  await assert.rejects(() => handleCommand('collect', ctx), /No registered player/);
-
-  // not running
   const g = ctx.db.getMultiworld('g');
   g.status = 'stopped';
   ctx.db.setMultiworld('g', g);
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  await assert.rejects(() => handleCommand('collect', ctx), /not running/);
-  g.status = 'running';
-  ctx.db.setMultiworld('g', g);
-
-  // hints disabled on the bridge
-  ctx.config.hintsEnabled = false;
-  ctx.options = { multiworld: 'g', player: 'Bob', target: 'x' };
-  await assert.rejects(() => handleCommand('hint', ctx), /HINTS_ENABLED=false/);
-  ctx.config.hintsEnabled = true;
+  await assert.rejects(() => handleCommand('option', ctx), /not running/);
 });
