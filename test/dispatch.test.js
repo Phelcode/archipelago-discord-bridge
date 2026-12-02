@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/store.js';
 import { createDispatcher, chunkContent } from '../src/discord/dispatch.js';
-import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_PLAYER } from '../src/discord/commands.js';
+import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_MANAGE } from '../src/discord/commands.js';
 
 function makeConfig(overrides = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-disp-'));
@@ -198,15 +198,15 @@ test('setup-multiworld modal submit creates the game for a host', async () => {
   assert.equal(db.getMultiworld('my-game').password, 'pw');
 });
 
-test('/player opens a modal for hosts, not for others', async () => {
+test('/manage opens a modal for hosts, not for others', async () => {
   const { db, dispatch } = setup();
   db.addHost('host-1');
-  const { interaction, calls } = chat('player', { userId: 'host-1' });
+  const { interaction, calls } = chat('manage', { userId: 'host-1' });
   await dispatch(interaction);
   assert.equal(calls.showModal.length, 1);
-  assert.equal(calls.showModal[0].toJSON().custom_id, MODAL_PLAYER);
+  assert.equal(calls.showModal[0].toJSON().custom_id, MODAL_MANAGE);
 
-  const denied = chat('player', { userId: 'user-1' });
+  const denied = chat('manage', { userId: 'user-1' });
   await dispatch(denied.interaction);
   assert.equal(denied.calls.showModal.length, 0);
   assert.match(denied.calls.reply[0].content, /Only hosts/);

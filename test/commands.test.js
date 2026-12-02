@@ -7,8 +7,8 @@ import { Store } from '../src/store.js';
 import {
   handleCommand, handleModal, UserError,
   globalCommandPayload, guildCommandPayload, registerAllCommands,
-  registerModal, uploadApworldModal, setupGameModal, appAdminModal, playerModal, scheduleCommandRegistration, payloadHash,
-  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_PLAYER, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
+  registerModal, uploadApworldModal, setupGameModal, appAdminModal, manageModal, scheduleCommandRegistration, payloadHash,
+  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_MANAGE, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
 import { buildZip } from './zip.js';
 
@@ -539,7 +539,7 @@ test('form commands take no inline options and always open a modal', () => {
     'upload-apworld': MODAL_UPLOAD_APWORLD,
     'setup-multiworld': MODAL_SETUP_MULTIWORLD,
     'app-admin': MODAL_APP_ADMIN,
-    player: MODAL_PLAYER,
+    manage: MODAL_MANAGE,
   };
   for (const [name, customId] of Object.entries(expectedModal)) {
     assert.ok(ALWAYS_MODAL[name], `${name} is always-modal`);
@@ -585,8 +585,8 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
     assert.ok(admin.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `app-admin modal has ${id}`);
   }
 
-  const pl = playerModal().toJSON();
-  assert.equal(pl.custom_id, 'bridge_player');
+  const pl = manageModal().toJSON();
+  assert.equal(pl.custom_id, 'bridge_manage');
   for (const id of ['player', 'action', 'argument', 'amount', 'multiworld']) {
     assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has ${id}`);
   }
@@ -1011,8 +1011,8 @@ test('all command/option/choice names and descriptions fit Discord limits', () =
   for (const d of COMMAND_DEFINITIONS) check(d, d.name);
 });
 
-test('/player is host-only and its form maps each action to the right console command', async () => {
-  assert.equal(PERMISSIONS.player, 'host');
+test('/manage is host-only and its form maps each action to the right console command', async () => {
+  assert.equal(PERMISSIONS.manage, 'host');
   assert.ok(!PERMISSIONS.release && !PERMISSIONS.send && !PERMISSIONS.hint, 'old per-action commands are gone');
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
@@ -1023,61 +1023,61 @@ test('/player is host-only and its form maps each action to the right console co
   const form = (fields) => { ctx.modal = { fields, files: {} }; };
 
   form({ player: 'Bob', action: 'release', multiworld: 'g' });
-  let out = await handleCommand('player', ctx);
+  let out = await handleCommand('manage', ctx);
   assert.deepEqual(console[0], 'release Bob');
   assert.match(out, /Released \*\*Bob\*\*/);
   assert.match(out, /Server: done/);
 
   form({ player: '<@222>', action: 'collect', multiworld: 'g' });
-  await handleCommand('player', ctx);
+  await handleCommand('manage', ctx);
   assert.deepEqual(console[1], 'collect Bob', '@user resolves to the slot');
 
   form({ player: 'Bob', action: 'alias', argument: 'Bobby', multiworld: 'g' });
-  out = await handleCommand('player', ctx);
+  out = await handleCommand('manage', ctx);
   assert.deepEqual(console[2], 'alias Bob Bobby');
   assert.match(out, /alias \*\*Bobby\*\* for \*\*Bob\*\*/);
 
   form({ player: 'Bob', action: 'send', argument: 'Progressive Sword', multiworld: 'g' });
-  await handleCommand('player', ctx);
+  await handleCommand('manage', ctx);
   assert.deepEqual(console[3], 'send Bob "Progressive Sword"', 'names with spaces are quoted');
 
   form({ player: 'Bob', action: 'send', argument: 'Bombs', amount: '3', multiworld: 'g' });
-  out = await handleCommand('player', ctx);
+  out = await handleCommand('manage', ctx);
   assert.deepEqual(console[4], 'send_multiple 3 Bob Bombs');
   assert.match(out, /\*\*3× \*\*Bombs\*\*|3× \*\*Bombs\*\*/);
 
   form({ player: 'Bob', action: 'send-location', argument: 'Tile 3', multiworld: 'g' });
-  await handleCommand('player', ctx);
+  await handleCommand('manage', ctx);
   assert.deepEqual(console[5], 'send_location Bob "Tile 3"');
 
   form({ player: 'Bob', action: 'hint', argument: 'Progressive Sword', multiworld: 'g' });
-  out = await handleCommand('player', ctx);
+  out = await handleCommand('manage', ctx);
   assert.deepEqual(console[6], 'hint Bob "Progressive Sword"');
   assert.match(out, /hint for \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
 
   // validation
   form({ player: 'Bob', action: 'explode', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /action must be one of/);
+  await assert.rejects(() => handleCommand('manage', ctx), /action must be one of/);
   form({ player: 'Bob', action: 'send', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /needs the argument field/);
+  await assert.rejects(() => handleCommand('manage', ctx), /needs the argument field/);
   form({ player: 'Bob', action: 'release', amount: '5', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /amount: only valid with action send/);
+  await assert.rejects(() => handleCommand('manage', ctx), /amount: only valid with action send/);
   form({ player: '<@999>', action: 'release', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /No registered player/);
+  await assert.rejects(() => handleCommand('manage', ctx), /No registered player/);
 
   // not running
   const g = ctx.db.getMultiworld('g');
   g.status = 'stopped';
   ctx.db.setMultiworld('g', g);
   form({ player: 'Bob', action: 'release', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /not running/);
+  await assert.rejects(() => handleCommand('manage', ctx), /not running/);
   g.status = 'running';
   ctx.db.setMultiworld('g', g);
 
   // hints disabled
   ctx.config.hintsEnabled = false;
   form({ player: 'Bob', action: 'hint', argument: 'x', multiworld: 'g' });
-  await assert.rejects(() => handleCommand('player', ctx), /HINTS_ENABLED=false/);
+  await assert.rejects(() => handleCommand('manage', ctx), /HINTS_ENABLED=false/);
   ctx.config.hintsEnabled = true;
 });
 

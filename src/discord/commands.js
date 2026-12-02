@@ -44,8 +44,8 @@ export const COMMAND_DEFINITIONS = [
     ],
   },
   {
-    name: 'player',
-    description: '[host] Player-targeted server command (release/collect/alias/hint/send/send-location; opens a form)',
+    name: 'manage',
+    description: '[host] Manage a player on the server (opens a form)',
     options: [],
   },
   {
@@ -276,7 +276,7 @@ export const PERMISSIONS = {
   register: 'all',
   unregister: 'all',
   profile: 'all',
-  player: 'host',
+  manage: 'host',
   option: 'host',
   players: 'all',
   'setup-multiworld': 'host',
@@ -301,13 +301,13 @@ export const MODAL_REGISTER = 'bridge_register';
 export const MODAL_UPLOAD_APWORLD = 'bridge_upload_apworld';
 export const MODAL_SETUP_MULTIWORLD = 'bridge_setup_multiworld';
 export const MODAL_APP_ADMIN = 'bridge_app_admin';
-export const MODAL_PLAYER = 'bridge_player';
+export const MODAL_MANAGE = 'bridge_manage';
 export const MODAL_PERMISSIONS = {
   [MODAL_REGISTER]: 'all',
   [MODAL_UPLOAD_APWORLD]: 'host',
   [MODAL_SETUP_MULTIWORLD]: 'host',
   [MODAL_APP_ADMIN]: 'owner',
-  [MODAL_PLAYER]: 'host',
+  [MODAL_MANAGE]: 'host',
 };
 
 const fileUploadField = (customId, labelText) =>
@@ -363,13 +363,13 @@ export function appAdminModal() {
     );
 }
 
-export function playerModal() {
+export function manageModal() {
   return new ModalBuilder()
-    .setCustomId(MODAL_PLAYER)
-    .setTitle('Player server command')
+    .setCustomId(MODAL_MANAGE)
+    .setTitle('Manage player')
     .addLabelComponents(
       textField('player', 'Player (slot name or @user)'),
-      textField('action', 'Action', { description: 'release, collect, alias, hint, send, send-location' }),
+      textField('action', 'Action', { description: 'One of: release, collect, alias, hint, send, send-location' }),
       textField('argument', 'Argument (optional)', { required: false, description: 'Alias / item / location / hint target, per action' }),
       textField('amount', 'Amount (optional; send only, 1-100)', { required: false }),
       textField('multiworld', 'Multiworld (optional)', { required: false }),
@@ -382,7 +382,7 @@ export const ALWAYS_MODAL = {
   'upload-apworld': uploadApworldModal,
   'setup-multiworld': setupGameModal,
   'app-admin': appAdminModal,
-  player: playerModal,
+  manage: manageModal,
 };
 
 const STATUS_NAMES = { 0: 'offline', 5: 'connected', 10: 'ready', 20: 'playing', 30: 'goal reached' };
@@ -394,7 +394,7 @@ export const COMMAND_SUMMARIES = {
   register: 'Register a world/slot (upload your .yaml in the form); repeat for more; multiworld: auto-joins it',
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
   profile: 'Your role/registration; set private or public replies',
-  player: '[host] Player-targeted server command (form: release/collect/alias/hint/send/send-location)',
+  manage: '[host] Manage a player on the server (form: action release/collect/alias/hint/send/send-location)',
   option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
   'setup-multiworld': '[host] Create a multiworld (opens a form)',
@@ -666,7 +666,7 @@ const handlers = {
         '4. `/start multiworld: <name>` — generates the multiworld and starts the server',
         '5. `/stop multiworld:` stops it, `/delete-multiworld multiworld:` removes it',
         '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
-        '7. Server commands on the running multiworld: `/player` (form: release/collect/alias/hint/send/send-location) and `/option` — run as AP console commands',
+        '7. Server commands on the running multiworld: `/manage` (form: action release/collect/alias/hint/send/send-location) and `/option` — run as AP console commands',
       );
     } else if (ctx.db.getPlayer(ctx.userId)) {
       lines.push(
@@ -875,7 +875,7 @@ const handlers = {
   // One form for all player-targeted server console commands (host-only via
   // PERMISSIONS). The action maps to the AP console verb; send with amount>1
   // becomes /send_multiple. Everything runs on the server stdin console.
-  async player(ctx) {
+  async manage(ctx) {
     const f = ctx.modal?.fields || {};
     const action = String(f.action || '').trim().toLowerCase();
     const actions = ['release', 'collect', 'alias', 'hint', 'send', 'send-location'];
@@ -1202,6 +1202,6 @@ export async function handleModal(customId, ctx) {
   if (customId === MODAL_UPLOAD_APWORLD) return handlers['upload-apworld'](ctx);
   if (customId === MODAL_SETUP_MULTIWORLD) return handlers['setup-multiworld'](ctx);
   if (customId === MODAL_APP_ADMIN) return handlers['app-admin'](ctx);
-  if (customId === MODAL_PLAYER) return handlers.player(ctx);
+  if (customId === MODAL_MANAGE) return handlers.manage(ctx);
   throw new UserError('Unknown form.');
 }
