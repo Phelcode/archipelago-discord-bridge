@@ -51,6 +51,69 @@ export const COMMAND_DEFINITIONS = [
       multiworldOption(false),
     ],
   },
+  {
+    name: 'collect',
+    description: '[host] Collect a player\'s remaining items to themselves (AP console /collect)',
+    options: [
+      { name: 'player', description: 'Slot name or @user to collect for', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'alias',
+    description: '[host] Set a player\'s alias (AP console /alias); usable in commands instead of the slot name',
+    options: [
+      { name: 'player', description: 'Slot name or @user to alias', type: STRING, required: true },
+      { name: 'name', description: 'The alias to set', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'option',
+    description: '[host] Set a server option (AP console /option, e.g. hint_cost, release_mode)',
+    options: [
+      { name: 'option', description: 'Option name', type: STRING, required: true },
+      { name: 'value', description: 'Option value', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'send',
+    description: '[host] Send an item to a player (AP console /send)',
+    options: [
+      { name: 'player', description: 'Slot name or @user to receive the item', type: STRING, required: true },
+      { name: 'item', description: 'Item name', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'send-multiple',
+    description: '[host] Send several of an item to a player (AP console /send_multiple)',
+    options: [
+      { name: 'amount', description: 'How many of the item', type: INTEGER, required: true },
+      { name: 'player', description: 'Slot name or @user to receive the items', type: STRING, required: true },
+      { name: 'item', description: 'Item name', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'send-location',
+    description: '[host] Send out a location for a player, as if they checked it (AP console /send_location)',
+    options: [
+      { name: 'player', description: 'Slot name or @user whose location to send out', type: STRING, required: true },
+      { name: 'location', description: 'Location name', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
+  {
+    name: 'hint',
+    description: '[host] Send a hint for an item or location to a player (AP console /hint)',
+    options: [
+      { name: 'player', description: 'Slot name or @user to hint for', type: STRING, required: true },
+      { name: 'target', description: 'Item name or location name to hint', type: STRING, required: true },
+      multiworldOption(false),
+    ],
+  },
   { name: 'players', description: 'List registered players and their worlds; with multiworld: the slots in it (incl. live status)', options: [multiworldOption(false)] },
   { name: 'setup-multiworld', description: '[host] Create a new multiworld (opens a form)', options: [] },
   { name: 'upload-apworld', description: '[host] Upload a custom .apworld file (usable in every multiworld; opens an upload form)', options: [] },
@@ -265,6 +328,13 @@ export const PERMISSIONS = {
   unregister: 'all',
   profile: 'all',
   release: 'host',
+  collect: 'host',
+  alias: 'host',
+  option: 'host',
+  send: 'host',
+  'send-multiple': 'host',
+  'send-location': 'host',
+  hint: 'host',
   players: 'all',
   'setup-multiworld': 'host',
   'upload-apworld': 'host',
@@ -350,6 +420,13 @@ export const COMMAND_SUMMARIES = {
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
   profile: 'Your role/registration; set private or public replies',
   release: '[host] Release a player (AP !release) — sends out all their remaining items',
+  collect: '[host] Collect a player\'s remaining items to themselves (AP console /collect)',
+  alias: '[host] Set a player\'s alias (AP console /alias)',
+  option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
+  send: '[host] Send an item to a player (AP console /send)',
+  'send-multiple': '[host] Send several of an item to a player (AP console /send_multiple)',
+  'send-location': '[host] Send out a location for a player (AP console /send_location)',
+  hint: '[host] Send a hint for an item/location to a player (AP console /hint)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
   'setup-multiworld': '[host] Create a multiworld (opens a form)',
   'upload-apworld': '[host] Upload a .apworld (usable in every multiworld; opens a form)',
@@ -444,6 +521,30 @@ export function multiworldSlots(db, mw) {
     for (const world of db.getWorlds(userId)) slots.push(world.slot);
   }
   return [...new Set(slots)];
+}
+
+// Resolves a player: option (slot name or @user mention) to that player's slot names.
+function slotsOfPlayer(ctx, opt) {
+  const mention = String(opt).match(/^<@!?(\d+)>$/);
+  const slots = mention ? ctx.db.getWorlds(mention[1]).map((w) => w.slot) : [opt];
+  if (!slots.length || !slots[0]) throw new UserError(`No registered player matches "${opt}".`);
+  return slots;
+}
+
+// shlex-style quoting for console command arguments (names with spaces etc.)
+const quoteArg = (s) => (/^[\w@%:.,+\-/]+$/.test(s) ? String(s) : `"${String(s).replace(/(["\\$`])/g, '\\$1')}"`);
+
+const serverReplies = (replies) => (replies?.length ? `\nServer: ${replies.join(' ')}` : '');
+
+// Runs a server console command (e.g. "/send Bob Sword") via remote admin
+// (!admin login + !admin <command>), said as the target player's slot — or the
+// multiworld's first slot when no player is given. Host-only commands are
+// gated by PERMISSIONS before the handler runs.
+async function sayAdminFor(ctx, mw, playerOpt, command) {
+  const slot = playerOpt ? slotsOfPlayer(ctx, playerOpt)[0] : multiworldSlots(ctx.db, mw)[0];
+  if (!slot) throw new UserError('No player slots in this multiworld.');
+  const res = await ctx.ap.sayAdmin(ctx.config, mw, slot, command);
+  return res.replies || [];
 }
 
 // Some worlds put a per-player file at the root of the generated AP_*.zip
@@ -598,6 +699,7 @@ const handlers = {
         '4. `/start multiworld: <name>` — generates the multiworld and starts the server',
         '5. `/stop multiworld:` stops it, `/delete-multiworld multiworld:` removes it',
         '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
+        '7. Server commands on the running multiworld: `/option`, `/alias`, `/collect`, `/send`, `/send-multiple`, `/send-location`, `/hint` — all target a player: and run as AP console commands',
       );
     } else if (ctx.db.getPlayer(ctx.userId)) {
       lines.push(
@@ -807,12 +909,7 @@ const handlers = {
     // Host-only is enforced by PERMISSIONS before this handler runs.
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const opt = ctx.options.player;
-    const mention = opt.match(/^<@!?(\d+)>$/);
-    const slots = mention
-      ? ctx.db.getWorlds(mention[1]).map((w) => w.slot)
-      : [opt];
-    if (!slots.length || !slots[0]) throw new UserError(`No registered player matches "${opt}".`);
+    const slots = slotsOfPlayer(ctx, ctx.options.player);
     const replies = [];
     for (const slot of slots) {
       const res = await ctx.ap.say(ctx.config, mw, slot, '!release');
@@ -822,14 +919,90 @@ const handlers = {
     return `✅ Released ${slots.map((s2) => `**${s2}**`).join(', ')} in multiworld **${mw.name}** — all their remaining items are sent out.${reply}`;
   },
 
+  async collect(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/collect ${quoteArg(target)}`);
+    return `✅ Collected all remaining items for **${target}** in multiworld **${mw.name}** (sent out to them).${serverReplies(replies)}`;
+  },
+
+  async alias(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const name = String(ctx.options.name || '').trim();
+    if (!name) throw new UserError('Provide the alias with name:.');
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/alias ${quoteArg(target)} ${quoteArg(name)}`);
+    return `✅ Alias **${name}** set for **${target}** in multiworld **${mw.name}** (usable in commands instead of the slot name).${serverReplies(replies)}`;
+  },
+
+  async option(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const opt = String(ctx.options.option || '').trim();
+    const value = String(ctx.options.value ?? '').trim();
+    if (!opt || !value) throw new UserError('Provide option: and value:.');
+    const replies = await sayAdminFor(ctx, mw, null, `/option ${quoteArg(opt)} ${quoteArg(value)}`);
+    return `✅ Server option **${opt}** set to **${value}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
+  },
+
+  async send(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const item = String(ctx.options.item || '').trim();
+    if (!item) throw new UserError('Provide item:.');
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send ${quoteArg(target)} ${quoteArg(item)}`);
+    return `✅ Sent **${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
+  },
+
+  async 'send-multiple'(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const amount = Number(ctx.options.amount);
+    if (!Number.isInteger(amount) || amount < 1) throw new UserError('amount: must be a positive integer.');
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const item = String(ctx.options.item || '').trim();
+    if (!item) throw new UserError('Provide item:.');
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send_multiple ${amount} ${quoteArg(target)} ${quoteArg(item)}`);
+    return `✅ Sent **${amount}× ${item}** to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
+  },
+
+  async 'send-location'(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const location = String(ctx.options.location || '').trim();
+    if (!location) throw new UserError('Provide location:.');
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/send_location ${quoteArg(target)} ${quoteArg(location)}`);
+    return `✅ Sent out location **${location}** for **${target}** in multiworld **${mw.name}** (as if they checked it).${serverReplies(replies)}`;
+  },
+
+  async hint(ctx) {
+    if (!ctx.config.hintsEnabled) throw new UserError('Hints are disabled on this bridge (HINTS_ENABLED=false).');
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const target = slotsOfPlayer(ctx, ctx.options.player)[0];
+    const what = String(ctx.options.target || '').trim();
+    if (!what) throw new UserError('Provide target: (item name or location name).');
+    const replies = await sayAdminFor(ctx, mw, ctx.options.player, `/hint ${quoteArg(target)} ${quoteArg(what)}`);
+    return `✅ Hint for **${what}** sent to **${target}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
+  },
+
   async players(ctx) {
     const blockedTag = (userId) => (ctx.db.getPreference(userId).blocked ? ' 🔒 blocked' : '');
     if (ctx.options.multiworld) {
       const mw = resolveMultiworld(ctx, ctx.options.multiworld);
       const lines = [`**Players in "${mw.name}" (${userIdsOf(mw).length}):**`];
-      // live connection status from one overview probe (single connection)
+      // live status from one overview probe (single connection)
       let live = null;
+      // real game connections from the server log's join/leave notices: the
+      // probe daemon holds a TextOnly socket per slot, so datastorage status
+      // alone always shows every slot as connected
+      let connected = null;
       if (mw.status === 'running') {
+        connected = ctx.ap.parseConnectionEvents(path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log'));
         try {
           const ov = await ctx.ap.probe(ctx.config, mw, 'overview', null, 15000, multiworldSlots(ctx.db, mw));
           live = new Map(ov.players.map((p) => [p.name, p.status]));
@@ -837,7 +1010,16 @@ const handlers = {
       }
       for (const userId of userIdsOf(mw)) {
         for (const world of ctx.db.getWorlds(userId)) {
-          const online = live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : '';
+          let online = '';
+          if (mw.status === 'running') {
+            if (connected) {
+              online = connected.has(world.slot)
+                ? (live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : ' — connected')
+                : ' — offline';
+            } else {
+              online = live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : '';
+            }
+          }
           lines.push(`• <@${userId}> — slot **${world.slot}** (${world.game})${blockedTag(userId)}${online}`);
         }
       }

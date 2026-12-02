@@ -1156,3 +1156,97 @@ test('/unregister releases removed slots in running multiworlds and leaves when 
   assert.deepEqual(ctx.db.getMultiworld('run').userIds, []);
   assert.deepEqual(ctx.db.getMultiworld('setup').userIds, []);
 });
+
+test('/players multiworld: marks only real game connections as connected (probe TextOnly sockets ignored)', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'] });
+  const dir = path.join(ctx.config.dataDir, 'multiworlds', 'g');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'server.log'), [
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Alice (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Bob (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:01:00,000]: Notice (all): Alice (Team #1) playing G has joined. Client(0.6.9), [\'AP\'].',
+  ].join('\n') + '\n');
+  ctx.ap = {
+    ...realAp,
+    async probe() {
+      // the daemon holds a TextOnly socket per slot, so the probe alone
+      // reports everyone as connected/playing
+      return { players: [
+        { slot: 1, name: 'Alice', status: 20 },
+        { slot: 2, name: 'Bob', status: 20 },
+      ] };
+    },
+  };
+  ctx.options = { multiworld: 'g' };
+  const out = await handleCommand('players', ctx);
+  assert.match(out, /Alice.*— playing/);
+  assert.match(out, /Bob.*— offline/);
+});
+
+test('host console commands (/collect /alias /option /send /send-multiple /send-location /hint) are host-only and run via !admin', async () => {
+  for (const name of ['collect', 'alias', 'option', 'send', 'send-multiple', 'send-location', 'hint']) {
+    assert.equal(PERMISSIONS[name], 'host', `/${name} must be host-only`);
+  }
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'], adminPassword: 'pw' });
+  const adminCalls = [];
+  ctx.ap = { ...realAp, sayAdmin: async (config, mw, slot, cmd) => { adminCalls.push([slot, cmd]); return { ok: true, replies: ['done'] }; } };
+
+  ctx.options = { multiworld: 'g', player: 'Bob' };
+  let out = await handleCommand('collect', ctx);
+  assert.deepEqual(adminCalls[0], ['Bob', '/collect Bob']);
+  assert.match(out, /Collected all remaining items for \*\*Bob\*\*/);
+  assert.match(out, /Server: done/);
+
+  ctx.options = { multiworld: 'g', player: '<@222>', name: 'Bobby' };
+  out = await handleCommand('alias', ctx);
+  assert.deepEqual(adminCalls[1], ['Bob', '/alias Bob Bobby']);
+  assert.match(out, /Alias \*\*Bobby\*\* set for \*\*Bob\*\*/);
+
+  ctx.options = { multiworld: 'g', option: 'hint_cost', value: '10' };
+  out = await handleCommand('option', ctx);
+  assert.deepEqual(adminCalls[2], ['Alice', '/option hint_cost 10'], 'no player: -> first slot of the multiworld');
+  assert.match(out, /option \*\*hint_cost\*\* set to \*\*10\*\*/);
+
+  ctx.options = { multiworld: 'g', player: 'Bob', item: 'Progressive Sword' };
+  out = await handleCommand('send', ctx);
+  assert.deepEqual(adminCalls[3], ['Bob', '/send Bob "Progressive Sword"'], 'names with spaces are quoted');
+  assert.match(out, /Sent \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
+
+  ctx.options = { multiworld: 'g', player: 'Bob', item: 'Bombs', amount: 3 };
+  await handleCommand('send-multiple', ctx);
+  assert.deepEqual(adminCalls[4], ['Bob', '/send_multiple 3 Bob Bombs']);
+
+  ctx.options = { multiworld: 'g', player: 'Bob', location: 'Tile 3' };
+  await handleCommand('send-location', ctx);
+  assert.deepEqual(adminCalls[5], ['Bob', '/send_location Bob "Tile 3"']);
+
+  ctx.options = { multiworld: 'g', player: 'Bob', target: 'Progressive Sword' };
+  out = await handleCommand('hint', ctx);
+  assert.deepEqual(adminCalls[6], ['Bob', '/hint Bob "Progressive Sword"']);
+  assert.match(out, /Hint for \*\*Progressive Sword\*\* sent to \*\*Bob\*\*/);
+
+  // unknown player
+  ctx.options = { multiworld: 'g', player: '<@999>' };
+  await assert.rejects(() => handleCommand('collect', ctx), /No registered player/);
+
+  // not running
+  const g = ctx.db.getMultiworld('g');
+  g.status = 'stopped';
+  ctx.db.setMultiworld('g', g);
+  ctx.options = { multiworld: 'g', player: 'Bob' };
+  await assert.rejects(() => handleCommand('collect', ctx), /not running/);
+  g.status = 'running';
+  ctx.db.setMultiworld('g', g);
+
+  // hints disabled on the bridge
+  ctx.config.hintsEnabled = false;
+  ctx.options = { multiworld: 'g', player: 'Bob', target: 'x' };
+  await assert.rejects(() => handleCommand('hint', ctx), /HINTS_ENABLED=false/);
+  ctx.config.hintsEnabled = true;
+});

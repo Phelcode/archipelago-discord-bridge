@@ -255,7 +255,12 @@ export function startMultiworld(config, db, mw, port) {
     '--auto_shutdown', '0',
     '--loglevel', 'info',
     '--release_mode', 'enabled', // lets the bridge send !release as the target slot
+    '--collect_mode', 'enabled', // same for the host /collect <player> console command
   ];
+  // Remote admin (!admin) needs a server password; the bridge generates one
+  // per multiworld and keeps it in the mw record (never sent to Discord).
+  if (!mw.adminPassword) mw.adminPassword = crypto.randomBytes(24).toString('base64url');
+  args.push('--server_password', mw.adminPassword);
   if (multiServerSupportsLogtime(config)) args.push('--logtime');
   if (mw.password) args.push('--password', mw.password);
   const child = spawn(config.apPython, args, {
@@ -394,6 +399,41 @@ export function parseItemSends(logFile) {
   }
 }
 
+// Join/leave notices are broadcast (and logged) as
+// "Notice (all): <name> (Team #N) <verb> <game> has joined. Client(v), [tags]."
+// resp. "... has left the game." / "... has stopped <verb> the game." Clients
+// with a TextOnly/HintGame/Tracker tag log "viewing"/"hinting"/"tracking"
+// instead of "playing" — only plain "playing" joins count as a real game
+// connection. The probe daemon holds one TextOnly socket per slot, so the
+// datastorage client_status stays set even after the real client leaves; the
+// log is the only reliable source for "currently connected".
+export function parseConnectionEventsText(text) {
+  const prefix = '^(?:(?:\\[[^\\]]+ at [^\\]]+\\]|\\[[^\\]]+\\]):?)?\\s*Notice \\(all\\): ';
+  const reJoin = new RegExp(`${prefix}(.+) \\(Team #\\d+\\) (playing|viewing|hinting|tracking) .+ has joined\\.`, 'gm');
+  const rePart = new RegExp(`${prefix}(.+) \\(Team #\\d+\\) has (left|stopped \\w+) the game\\.`, 'gm');
+  const events = [];
+  let m;
+  while ((m = reJoin.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'playing', join: true });
+  while ((m = rePart.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'left', join: false });
+  events.sort((a, b) => a.i - b.i);
+  const connected = new Set();
+  for (const e of events) {
+    if (e.join) { if (e.real) connected.add(e.name); }
+    else if (e.real) connected.delete(e.name);
+  }
+  return connected;
+}
+
+// Slot names with a real game client currently connected, parsed from the
+// server log; null when the log can't be read (caller falls back to probe).
+export function parseConnectionEvents(logFile) {
+  try {
+    return parseConnectionEventsText(fs.readFileSync(logFile, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 export async function probe(config, mw, mode, slot, timeoutMs, knownSlots, onlySlots) {
   const slots = knownSlots || [];
   const req = { mode, slot: slot ?? null, only: onlySlots?.length ? onlySlots : null };
@@ -411,4 +451,16 @@ export async function say(config, mw, slotName, text) {
   if (response.error) response = await daemonRequest(config, mw, req, 15000, [slotName]);
   if (response.error) throw new Error(response.error);
   return response;
+}
+
+// Runs a server console command (e.g. "/send Bob Sword") via remote admin:
+// "!admin login <server_password>" then "!admin <command>", both as the given
+// slot over the persistent probe daemon. The "Login successful" reply is
+// dropped; errors are kept.
+export async function sayAdmin(config, mw, slotName, command) {
+  if (!mw.adminPassword) throw new Error('this multiworld has no admin password; restart its server with the current bridge first');
+  const login = await say(config, mw, slotName, `!admin login ${mw.adminPassword}`);
+  const res = await say(config, mw, slotName, `!admin ${command}`);
+  const replies = [...(login.replies || []), ...(res.replies || [])].filter((r) => !/^Login successful/i.test(r));
+  return { ok: true, slot: slotName, replies };
 }

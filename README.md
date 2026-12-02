@@ -13,7 +13,7 @@ Roles are assigned by Discord ID:
 | Role | Who | Can do |
 |---|---|---|
 | **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/role` to assign host roles |
-| **Host** | Assigned by the owner via `/role add host @user` | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld` |
+| **Host** | Assigned by the owner via `/role add host @user` | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld`, `/release`, `/collect`, `/alias`, `/option`, `/send`, `/send-multiple`, `/send-location`, `/hint` |
 | **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/block`/`/unblock`, `/stats`, `/multiworld-stats`, `/unregister` |
 | **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/multiworld-stats`, `/players` |
 
@@ -138,8 +138,15 @@ Roles are assigned by Discord ID:
 - `/glossary` — Archipelago terms used in this app (multiworld, world, slot, seed, room/server, yaml, apworld, check, hint, release, blocked)
 - `/help` — short step-by-step intro for your role: hosts get create/host a multiworld (incl. `/upload-apworld`), players get register (upload a yaml per world, joins via multiworld:), spectators get what they can view
 - `/register [multiworld:]` — register a world/slot (always opens a modal with a file-upload field for your `.yaml` + optional slot-name field). Repeat to register more worlds (one yaml each); with `multiworld:` you join that multiworld in the same step (if it's already generated, your per-player seed file — e.g. `.apmc` — is posted in the channel)
-- `/unregister [world:]` — removes one world/yaml (`world:` required if you have several); releases the removed slot(s) in running multiworlds you're in (`!release`), and when no worlds remain, leaves all multiworlds. `/profile [responses:]`, `/players [multiworld:]` (for a running multiworld, also shows each slot's live connection status: offline/connected/ready/playing/goal reached)
+- `/unregister [world:]` — removes one world/yaml (`world:` required if you have several); releases the removed slot(s) in running multiworlds you're in (`!release`), and when no worlds remain, leaves all multiworlds. `/profile [responses:]`, `/players [multiworld:]` (for a running multiworld, also shows each slot's live status: offline, or ready/playing/goal reached for slots whose game client is currently connected — read from the join/leave notices in the server log, since the probe daemon's held-open TextOnly sockets would otherwise make every slot look connected)
 - `/release player: [multiworld:]` — [host] release a slot or user (same as AP `!release`: all remaining items are sent out). `player:` is required (slot name or @user; a user releases all their slots); servers are spawned with `--release_mode enabled`
+- `/collect player: [multiworld:]` — [host] collect a player's remaining items to themselves (AP console `/collect`; servers are also spawned with `--collect_mode enabled`)
+- `/alias player: name: [multiworld:]` — [host] set a player's alias (AP console `/alias`; usable in commands instead of the slot name)
+- `/option option: value: [multiworld:]` — [host] set a server option (AP console `/option`, e.g. `hint_cost`, `release_mode`)
+- `/send player: item: [multiworld:]`, `/send-multiple amount: player: item: [multiworld:]`, `/send-location player: location: [multiworld:]` — [host] AP console cheats: grant item(s) to a player / send out a location as if checked
+- `/hint player: target: [multiworld:]` — [host] send a hint for an item or location to a player (AP console `/hint`; disabled with `HINTS_ENABLED=false`)
+
+  The host console commands (`/option`, `/alias`, `/collect`, `/send*`, `/hint`) run on the live server via AP remote admin (`!admin`): each multiworld's server is spawned with a bridge-generated `--server_password` (stored per multiworld, never sent to Discord), and the bridge logs in as the target slot and issues `!admin <command>` over the persistent probe daemon.
   - `/profile` shows your role and registration; `/profile responses: private` makes **all** replies to your commands private (only you see them) — choice labels say "private — only I see the replies" / "public — everyone sees the replies (default)"
 - `/setup-multiworld` — host: create a multiworld (always opens a modal: name + optional password + optional seed, random if empty) and reset player registrations — everyone must `/register` again
 - `/upload-apworld` — host: always opens a modal (`.apworld` file-upload field only; apworlds are global and usable in any multiworld)

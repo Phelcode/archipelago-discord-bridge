@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveSeed, slugify, saveApworld, listApworlds, installApworlds, parseItemSends, stagePlayers, multiworldDir, ensureApRequirements, apRequirementsPath, extractPlayerFiles, probe, say, closeProbeDaemon, startMultiworld, logTail, isPortListening, waitForPort } from '../src/ap/manager.js';
+import { resolveSeed, slugify, saveApworld, listApworlds, installApworlds, parseItemSends, parseConnectionEvents, parseConnectionEventsText, stagePlayers, multiworldDir, ensureApRequirements, apRequirementsPath, extractPlayerFiles, probe, say, sayAdmin, closeProbeDaemon, startMultiworld, logTail, isPortListening, waitForPort } from '../src/ap/manager.js';
 import { Store } from '../src/store.js';
 import { buildZip } from './zip.js';
 
@@ -71,6 +71,25 @@ test('parseItemSends extracts timestamped item sends from a MultiServer log', ()
   assert.deepEqual(sends[3], { at: '2026-01-02 03:08:00', sender: 'Dave', item: 'Potion', receiver: 'Bob', location: 'Tile 8' });
   assert.deepEqual(sends[4], { at: '', sender: 'Eve', item: 'Lantern', receiver: 'Bob', location: 'Tile 9' });
   assert.deepEqual(parseItemSends(path.join(dir, 'missing.log')), []);
+});
+
+test('parseConnectionEvents tracks real game joins/leaves, ignoring TextOnly probe sockets', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-conn-'));
+  const log = path.join(dir, 'server.log');
+  fs.writeFileSync(log, [
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Alice (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Bob (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:01:00,000]: Notice (all): Alice (Team #1) playing ChecksFinder has joined. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:02:00,000]: Notice (all): Bob (Team #1) playing Hollow Knight has joined. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:03:00,000]: Notice (all): Bob (Team #1) has left the game. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:04:00,000]: Notice (all): Alice (Team #1) has stopped viewing the game. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    'Notice (all): Carol (Team #2) playing ChecksFinder has joined. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:05:00,000]: (Team #1) Alice sent Map Bombs to Bob (Tile 3)',
+  ].join('\n') + '\n');
+  const connected = parseConnectionEvents(log);
+  assert.deepEqual([...connected].sort(), ['Alice', 'Carol']); // Bob left; Alice's TextOnly leave does not count
+  assert.equal(parseConnectionEvents(path.join(dir, 'missing.log')), null);
+  assert.deepEqual([...parseConnectionEventsText('no notices here\n')], []);
 });
 
 test('stagePlayers stages each (player, mw) member once even with duplicate ids', async () => {
@@ -273,4 +292,51 @@ test('startMultiworld binds the AP server to 0.0.0.0 (reachable via docker-publi
   const args = fs.readFileSync(marker, 'utf8');
   assert.match(args, /--host 0\.0\.0\.0 /);
   assert.match(args, /--port 38281/);
+});
+
+test('startMultiworld enables release+collect mode and sets a stable generated server password for !admin', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-start2-'));
+  const apDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-apdir2-'));
+  const marker = path.join(dataDir, 'args.txt');
+  const fakePython = path.join(dataDir, 'fake-python');
+  fs.writeFileSync(fakePython, `#!/bin/sh\necho "$@" >> "${marker}"\necho --- >> "${marker}"\n`);
+  fs.chmodSync(fakePython, 0o755);
+  const config = { dataDir, apDir, apPython: fakePython };
+  const multidata = path.join(dataDir, 'game.archipelago');
+  fs.writeFileSync(multidata, 'x');
+  const mw = { name: 'mw2', multidata, password: null };
+  startMultiworld(config, null, mw, 38282);
+  startMultiworld(config, null, mw, 38283); // restart keeps the same password
+  for (let i = 0; i < 50 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 100));
+  const args = fs.readFileSync(marker, 'utf8');
+  assert.match(args, /--release_mode enabled/);
+  assert.match(args, /--collect_mode enabled/);
+  const pwMatches = args.match(/--server_password (\S+)/g) || [];
+  assert.equal(pwMatches.length, 2);
+  assert.equal(pwMatches[0], pwMatches[1], 'admin password is stable across restarts');
+  assert.ok(mw.adminPassword.length >= 20);
+  assert.ok(args.includes(`--server_password ${mw.adminPassword}`));
+});
+
+test('sayAdmin logs in via !admin and then runs the console command as the given slot', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-admin-'));
+  const script = path.join(dir, 'fake-probe.mjs');
+  const reqLog = path.join(dir, 'reqs.txt');
+  fs.writeFileSync(script, `import readline from 'node:readline';\nimport fs from 'node:fs';\nconst rl = readline.createInterface({ input: process.stdin });\nrl.on('line', (line) => {\n  const req = JSON.parse(line);\n  fs.appendFileSync(${JSON.stringify(reqLog)}, req.text + '\\n');\n  if (req.text.startsWith('!admin login')) console.log(JSON.stringify({ ok: true, replies: ['Login successful. You can now issue server side commands.'] }));\n  else console.log(JSON.stringify({ ok: true, replies: ['Set option hint_cost to 10'] }));\n});\n`);
+  const config = { dataDir: dir, apPython: process.execPath, apProbeScript: script, apVersion: '0.6.9' };
+  const mw = { name: 'g3', port: 39993, adminPassword: 'secret-pw' };
+  try {
+    const res = await sayAdmin(config, mw, 'Alice', '/option hint_cost 10');
+    assert.deepEqual(res.replies, ['Set option hint_cost to 10'], 'login success noise is dropped');
+    const reqs = fs.readFileSync(reqLog, 'utf8').trim().split('\n');
+    assert.deepEqual(reqs, ['!admin login secret-pw', '!admin /option hint_cost 10']);
+  } finally {
+    closeProbeDaemon(mw);
+  }
+});
+
+test('sayAdmin fails clearly when the multiworld has no admin password', async () => {
+  const config = { dataDir: os.tmpdir(), apPython: process.execPath, apProbeScript: 'x', apVersion: '0.6.9' };
+  await assert.rejects(() => sayAdmin(config, { name: 'g4', port: 39994 }, 'Alice', '/option x 1'), /no admin password/);
 });
