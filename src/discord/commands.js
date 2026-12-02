@@ -695,13 +695,12 @@ const handlers = {
     if (canHost(ctx.db, ctx.config, ctx.userId)) {
       lines.push(
         '**Hosting a multiworld**',
-        '1. `/setup-multiworld` — create the multiworld (form: name, optional password, optional seed)',
+        '1. `/setup-multiworld` — create the multiworld (form: name, optional join + admin passwords, optional seed)',
         '2. Players `/register multiworld: <name>` (one yaml per world/slot)',
         '3. Optional: `/upload-apworld` — add a custom AP world package (.apworld, usable in every multiworld)',
         '4. `/multiworld multiworld: <name> action: start` — generates the multiworld if needed and starts the server',
         '5. `/multiworld multiworld: <name> action: stop|delete` — stops the server or removes the multiworld',
-        '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
-        '7. Server commands on the running multiworld: `/manage` (form: action release/collect/alias/hint/send/send-location) and `/option` — run as AP console commands',
+        '6. Server commands on the running multiworld: `/manage` (form: player, action release/collect/alias/hint/send/send-location — e.g. action: release sends out a stuck player\'s remaining items) and `/option` — run as AP console commands',
       );
     } else if (ctx.db.getPlayer(ctx.userId)) {
       lines.push(
@@ -716,7 +715,7 @@ const handlers = {
         'To play: `/register multiworld: <name>` — upload a yaml (one per world/slot; repeat for more) and join in one step.',
       );
     }
-    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies.');
+    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies and blocked (item DMs).');
     return lines.join('\n');
   },
 
@@ -724,8 +723,8 @@ const handlers = {
     return [
       '**Archipelago glossary** (terms as used in this app — see https://archipelago.gg/glossary/en/)',
       '',
-      '• **Multiworld** — one generated seed: all slots together with their items, locations and access rules. In this app a multiworld is what `/setup-multiworld` creates and `/start` hosts (option `multiworld:`).',
-      '• **Server / room** — a running instance of a multiworld. `/start` spawns one per multiworld; you connect to it at `host:port`.',
+      '• **Multiworld** — one generated seed: all slots together with their items, locations and access rules. In this app a multiworld is what `/setup-multiworld` creates and `/multiworld action: start` hosts (option `multiworld:`).',
+      '• **Server / room** — a running instance of a multiworld. `/multiworld action: start` spawns one per multiworld; you connect to it at `host:port`.',
       '• **World** — one player\'s randomized copy of a game. You bring one per slot via a yaml: `/register` (repeat to add more worlds).',
       '• **Slot** — a single world within a multiworld, identified by its **slot name** (the `name:` in your yaml). Items and checks belong to slots.',
       '• **Seed** — the random seed of a multiworld (unique item placement). Set in `/setup-multiworld` or random.',
@@ -734,10 +733,10 @@ const handlers = {
       '• **Item** — something shuffled between worlds; sent when a **check** is done.',
       '• **Check / location** — a place to look; checking it sends the item found there to its owner. `/stats` shows found/total per slot.',
       '• **Hint** — a pointer to where an item is (see `/hints`; costs hint points).',
-      '• **Release** — send out all remaining items of a slot (`/release`, like AP `!release`).',
+      '• **Release** — send out all remaining items of a slot (`/manage` with action: release, like AP `!release`).',
       '• **Blocked** — `/profile blocked: yes` makes the bridge DM you when someone sends you an item.',
       '',
-      'Roles in this app: **owner** (`DISCORD_OWNER_ID`), **host** (`/role add host @user`), **player** (registered), **spectator** (everyone).',
+      'Roles in this app: **owner** (`DISCORD_OWNER_ID`), **host** (assigned by the owner via `/app-admin`), **player** (registered), **spectator** (everyone).',
     ].join('\n');
   },
 

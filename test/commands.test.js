@@ -1297,3 +1297,21 @@ test('/multiworld routes actions to start/stop/delete and rejects unknown action
   ctx.options = { multiworld: 'g', action: 'explode' };
   await assert.rejects(() => handleCommand('multiworld', ctx), /Unknown action/);
 });
+
+test('/help and /commands are in sync with the actual command set (no stale command references)', async () => {
+  const names = COMMAND_DEFINITIONS.map((d) => d.name);
+  // /commands lists every defined command exactly once, with its summary
+  const cmds = await handleCommand('commands', makeCtx());
+  for (const name of names) assert.ok(cmds.includes('• `/' + name + '`'), `/commands missing /${name}`);
+  // every backticked /command reference in help (all roles) and glossary must exist
+  for (const roleCtx of [makeCtx({ userId: 'owner-1' }), makeCtx({ userId: 'host-1' }), makeCtx({ userId: 'user-1' }), makeCtx()]) {
+    const help = await handleCommand('help', roleCtx);
+    for (const m of help.matchAll(/`(\/[a-z-]+)`/g)) {
+      assert.ok(names.includes(m[1].slice(1)), `help references unknown command ${m[1]}`);
+    }
+  }
+  const glossary = await handleCommand('glossary', makeCtx());
+  for (const m of glossary.matchAll(/`(\/[a-z-]+)`/g)) {
+    assert.ok(names.includes(m[1].slice(1)), `glossary references unknown command ${m[1]}`);
+  }
+});
