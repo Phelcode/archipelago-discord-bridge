@@ -227,7 +227,7 @@ test('stats renders probe output per player', async () => {
   assert.match(out, /ap\.example\.com:39001/);
 });
 
-test('multiworld-stats aggregates gamewide numbers', async () => {
+test('/stats view: multiworld aggregates gamewide numbers', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setPlayer('user-2', { slot: 'Bob', game: 'ChecksFinder' });
@@ -245,7 +245,8 @@ test('multiworld-stats aggregates gamewide numbers', async () => {
       };
     },
   };
-  const out = await handleCommand('multiworld-stats', ctx);
+  ctx.options = { view: 'multiworld' };
+  const out = await handleCommand('stats', ctx);
   assert.match(out, /3\/50\*\* \(6%\)/);
   assert.match(out, /completed \(goal\): 1/);
   assert.match(out, /Hints: 1 created, 0 found/);
@@ -433,21 +434,26 @@ test('received reads item sends from the server log (what/who/when); new by defa
   await assert.rejects(() => handleCommand('received', ctx), /not running/);
 });
 
-test('block/unblock toggle the blocked preference and profile shows it', async () => {
+test('/profile blocked: yes|no toggles the blocked preference and profile shows it', async () => {
   const ctx = makeCtx();
   let out = await handleCommand('profile', ctx);
   assert.match(out, /Blocked \(DM when someone sends you an item\): \*\*no \(default\)\*\*/);
-  out = await handleCommand('block', ctx);
+  ctx.options = { blocked: 'yes' };
+  out = await handleCommand('profile', ctx);
   assert.match(out, /blocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
+  ctx.options = {};
   out = await handleCommand('profile', ctx);
   assert.match(out, /Blocked.*\*\*yes\*\*/);
-  out = await handleCommand('unblock', ctx);
+  ctx.options = { blocked: 'no' };
+  out = await handleCommand('profile', ctx);
   assert.match(out, /unblocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, false);
+  ctx.options = { blocked: 'maybe' };
+  await assert.rejects(() => handleCommand('profile', ctx), /blocked must be/);
 });
 
-test('block snapshots the received cursor so only items sent from now on are DM\'d', async () => {
+test('/profile blocked: yes snapshots the received cursor so only items sent from now on are DM\'d', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
@@ -459,7 +465,8 @@ test('block snapshots the received cursor so only items sent from now on are DM\
     '[MultiServer at 2026-01-02 03:06:00,000]: (Team #1) Alice sent Potion to Bob (Tile 9)',
     '',
   ].join('\n'));
-  const out = await handleCommand('block', ctx);
+  ctx.options = { blocked: 'yes' };
+  const out = await handleCommand('profile', ctx);
   assert.match(out, /from now on/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
   // everything already sent to Alice is marked seen (sends BY Alice don't count)

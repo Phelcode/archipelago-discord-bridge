@@ -14,8 +14,8 @@ Roles are assigned by Discord ID:
 |---|---|---|
 | **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/app-admin` (app DM only) to manage command guilds, the log channel and host roles |
 | **Host** | Assigned by the owner via `/app-admin` (hosts field) | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld`, `/manage`, `/option` |
-| **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/block`/`/unblock`, `/stats`, `/multiworld-stats`, `/unregister` |
-| **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/multiworld-stats`, `/players` |
+| **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/stats`, `/unregister`, `/profile` (incl. blocked: yes/no for item DMs) |
+| **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/players` |
 
 ## How it works
 
@@ -32,12 +32,12 @@ Roles are assigned by Discord ID:
   fallback, so every multiworld can use them.
 - Stats/hints probing goes through a **persistent per-multiworld probe daemon** (`scripts/ap_probe.py --daemon`, managed in `src/ap/manager.js`): one websocket per player slot, kept open, so the AP server only broadcasts join/leave notices when a daemon starts or a socket drops — not on every poll.
 - Standalone monitor tool: `scripts/ap_probe.py --mode overview --port <port> [--password ...] --slots <one-slot-name>` connects **once** and reports room info plus every slot's hints and client status (datastorage reads are global). Per-slot check counts still need per-slot connections (`--mode stats`, via the daemon); unlocks come from the server log.
-- Item unlocks need no websocket at all: the watcher (`src/watcher.js`) tails each game's MultiServer log (every send is logged with a timestamp) and DMs players who ran `/block` when new items are sent to them; `/received` reads the same log. Only games with a blocked player are tailed, and only the recipient's last-seen index advances (keeps `/received scope: new` accurate).
+- Item unlocks need no websocket at all: the watcher (`src/watcher.js`) tails each game's MultiServer log (every send is logged with a timestamp) and DMs blocked players (`/profile blocked: yes`) when new items are sent to them; `/received` reads the same log. Only games with a blocked player are tailed, and only the recipient's last-seen index advances (keeps `/received scope: new` accurate).
 - Optional **running log channel**: with `DISCORD_LOG_CHANNEL_ID` set (or the log channel set via `/app-admin`), the log feed (`src/logfeed.js`) tails each running multiworld's MultiServer log on the same poll interval and posts every new item send ("**sender** sent **item** to **receiver** (location)") to that dedicated channel, batched per poll — a running log of checks the group can scroll back through to see progress since their last session. Only sends are forwarded (no chat/join/leave noise); on a bridge restart the feed resumes at the end of the log rather than replaying old sessions.
 - `/start` runs Archipelago's `Generate.py` first if the multiworld hasn't been
   generated yet (seed from the `/setup-multiworld` form, random if empty), producing a
   `.archipelago` multidata archive, then launches `MultiServer.py` for it;
-  `/stats`, `/multiworld-stats` and
+  `/stats` and
   `/hints` query the running server over its websocket protocol as a spectator
   (`scripts/ap_probe.py`) and report checks per player, completion status, hint
   points, gamewide totals and hints. Worlds that ship a per-player file in the
@@ -151,17 +151,16 @@ Roles are assigned by Discord ID:
 - `/stop multiworld:` — host: stop the server
 - `/status [multiworld:] [scope:]` — everyone: multiworld/server status. Without `multiworld:`, lists multiworlds — **active ones by default** (started or waiting to be started); `scope: finished` shows stopped ones, `scope: all` shows everything. With `multiworld:`, shows that one regardless of scope
 - `/delete-multiworld multiworld:` — host: stop the server if running, then delete the multiworld and its files
-- `/stats [multiworld:]` — everyone: checks per slot (`found/total`, %, status, hint points)
-- `/multiworld-stats [multiworld:]` — everyone: multiworld-wide totals, hints, seed
+- `/stats [multiworld:] [view:]` — everyone: checks per slot (`found/total`, %, status, hint points) by default; `view: multiworld` shows gamewide totals, hints, seed
 - `/hints [multiworld:]` — players: your own hints (disable with `HINTS_ENABLED=false`)
 - `/received [multiworld:] [scope:]` — players: items sent to your slots (what was unlocked for you, by whom, when). Default `scope: new` shows only items since you last ran it; `scope: all` shows the full list. "When" is read from the server log
-- `/block` / `/unblock` — mark yourself blocked (default unblocked). While blocked, a background watcher DMs you whenever someone sends you an item in a running multiworld (tails the server log every `WATCH_INTERVAL_MS`, default 30s)
+- Blocked status moved into `/profile blocked: yes|no` — while blocked, a background watcher DMs you whenever someone sends you an item in a running multiworld (tails the server log every `WATCH_INTERVAL_MS`, default 30s)
 - `/app-admin` — owner only, and registered for **user installs in DMs only** (never in guild command sets; Discord has no per-user registration, so owner-only is also enforced in code): opens a form to set the guild IDs commands are instantly registered in (pushes them there immediately), the running-log channel ID, and the host list (replaces it). Empty fields leave values unchanged; set values persist in `DATA_DIR` and override the `DISCORD_GUILD_ID` / `DISCORD_LOG_CHANNEL_ID` env vars at runtime
 
 Typical flow: owner runs `/app-admin` in the app's DM to set hosts/guilds/log channel → host runs `/setup-multiworld`
 (resets player registrations) → players `/register multiworld: <name>` (registers + joins) → host
 `/upload-apworld` (optional) → host `/start` (generates the multiworld if needed,
-then runs the server) → everyone watches `/stats` and `/multiworld-stats`, players check `/hints`.
+then runs the server) → everyone watches `/stats`, players check `/hints`.
 
 ## Configuration (`.env`)
 
