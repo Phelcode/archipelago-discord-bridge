@@ -71,12 +71,21 @@ export const COMMAND_DEFINITIONS = [
   { name: 'setup-multiworld', description: '[host] Create a new multiworld (opens a form)', options: [] },
   { name: 'upload-apworld', description: '[host] Upload a custom .apworld file (usable in every multiworld; opens an upload form)', options: [] },
   {
-    name: 'start',
-    description: '[host] Generate the multiworld if needed, then start the Archipelago server',
-    options: [multiworldOption(true), { name: 'port', description: 'Port to listen on (optional)', type: INTEGER, required: false }],
+    name: 'multiworld',
+    description: '[host] Start, stop or delete a multiworld',
+    options: [
+      multiworldOption(true),
+      {
+        name: 'action', description: 'What to do with it', type: STRING, required: true,
+        choices: [
+          { name: 'start — generate if needed, then run the server', value: 'start' },
+          { name: 'stop — stop the server', value: 'stop' },
+          { name: 'delete — stop if running, then delete the multiworld and its files', value: 'delete' },
+        ],
+      },
+      { name: 'port', description: 'Port to listen on (start only, optional)', type: INTEGER, required: false },
+    ],
   },
-  { name: 'stop', description: '[host] Stop the Archipelago server for a multiworld', options: [multiworldOption(true)] },
-  { name: 'delete-multiworld', description: '[host] Delete a multiworld and its files', options: [multiworldOption(true)] },
   {
     name: 'status',
     description: 'Show multiworlds and server status (active multiworlds by default)',
@@ -301,9 +310,7 @@ export const PERMISSIONS = {
   players: 'all',
   'setup-multiworld': 'host',
   'upload-apworld': 'host',
-  start: 'host',
-  stop: 'host',
-  'delete-multiworld': 'host',
+  multiworld: 'host',
   'app-admin': 'owner',
   status: 'all',
   stats: 'all',
@@ -416,9 +423,7 @@ export const COMMAND_SUMMARIES = {
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
   'setup-multiworld': '[host] Create a multiworld (opens a form)',
   'upload-apworld': '[host] Upload a .apworld (usable in every multiworld; opens a form)',
-  start: '[host] Generate the multiworld if needed, then start the server',
-  stop: '[host] Stop the server',
-  'delete-multiworld': '[host] Delete a multiworld and its files',
+  multiworld: '[host] Start/stop/delete a multiworld (action: start|stop|delete, start takes port:)',
   status: 'Multiworlds and server status (active by default; scope: finished|all)',
   stats: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
   hints: 'Your hints (if hints are enabled)',
@@ -693,8 +698,8 @@ const handlers = {
         '1. `/setup-multiworld` — create the multiworld (form: name, optional password, optional seed)',
         '2. Players `/register multiworld: <name>` (one yaml per world/slot)',
         '3. Optional: `/upload-apworld` — add a custom AP world package (.apworld, usable in every multiworld)',
-        '4. `/start multiworld: <name>` — generates the multiworld and starts the server',
-        '5. `/stop multiworld:` stops it, `/delete-multiworld multiworld:` removes it',
+        '4. `/multiworld multiworld: <name> action: start` — generates the multiworld if needed and starts the server',
+        '5. `/multiworld multiworld: <name> action: stop|delete` — stops the server or removes the multiworld',
         '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
         '7. Server commands on the running multiworld: `/manage` (form: action release/collect/alias/hint/send/send-location) and `/option` — run as AP console commands',
       );
@@ -1040,6 +1045,14 @@ const handlers = {
     const saved = ctx.ap.saveApworld(ctx.config, att.filename, buffer);
     const all = ctx.ap.listApworlds(ctx.config);
     return `Uploaded **${saved}** — apworlds are global and used by every multiworld (${all.length} stored: ${all.join(', ')}).`;
+  },
+
+  async multiworld(ctx) {
+    const action = String(ctx.options.action || '');
+    if (action === 'start') return handlers.start(ctx);
+    if (action === 'stop') return handlers.stop(ctx);
+    if (action === 'delete') return handlers['delete-multiworld'](ctx);
+    throw new UserError(`Unknown action "${action}" (use start, stop or delete).`);
   },
 
   async start(ctx) {

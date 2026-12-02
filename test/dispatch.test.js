@@ -111,9 +111,9 @@ test('host-only commands are denied for non-hosts (no modal shown)', async () =>
   assert.equal(calls.showModal.length, 0);
 });
 
-test('delete-multiworld is host-only', async () => {
+test('/multiworld is host-only', async () => {
   const { dispatch } = setup();
-  const { interaction, calls } = chat('delete-multiworld', { options: [{ name: 'multiworld', type: 3, value: 'g' }] });
+  const { interaction, calls } = chat('multiworld', { options: [{ name: 'multiworld', type: 3, value: 'g' }, { name: 'action', type: 3, value: 'stop' }] });
   await dispatch(interaction);
   assert.equal(calls.reply.length, 1);
   assert.match(calls.reply[0].content, /Only hosts/);

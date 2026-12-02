@@ -13,7 +13,7 @@ Roles are assigned by Discord ID:
 | Role | Who | Can do |
 |---|---|---|
 | **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/app-admin` (app DM only) to manage command guilds, the log channel and host roles |
-| **Host** | Assigned by the owner via `/app-admin` (hosts field) | `/setup-multiworld`, `/upload-apworld`, `/start`, `/stop`, `/delete-multiworld`, `/manage`, `/option` |
+| **Host** | Assigned by the owner via `/app-admin` (hosts field) | `/setup-multiworld`, `/upload-apworld`, `/multiworld` (action: start|stop|delete), `/manage`, `/option` |
 | **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/stats`, `/unregister`, `/profile` (incl. blocked: yes/no for item DMs) |
 | **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/players` |
 
@@ -34,14 +34,14 @@ Roles are assigned by Discord ID:
 - Standalone monitor tool: `scripts/ap_probe.py --mode overview --port <port> [--password ...] --slots <one-slot-name>` connects **once** and reports room info plus every slot's hints and client status (datastorage reads are global). Per-slot check counts still need per-slot connections (`--mode stats`, via the daemon); unlocks come from the server log.
 - Item unlocks need no websocket at all: the watcher (`src/watcher.js`) tails each game's MultiServer log (every send is logged with a timestamp) and DMs blocked players (`/profile blocked: yes`) when new items are sent to them; `/received` reads the same log. Only games with a blocked player are tailed, and only the recipient's last-seen index advances (keeps `/received scope: new` accurate).
 - Optional **running log channel**: with `DISCORD_LOG_CHANNEL_ID` set (or the log channel set via `/app-admin`), the log feed (`src/logfeed.js`) tails each running multiworld's MultiServer log on the same poll interval and posts every new item send ("**sender** sent **item** to **receiver** (location)") to that dedicated channel, batched per poll — a running log of checks the group can scroll back through to see progress since their last session. Only sends are forwarded (no chat/join/leave noise); on a bridge restart the feed resumes at the end of the log rather than replaying old sessions.
-- `/start` runs Archipelago's `Generate.py` first if the multiworld hasn't been
+- `/multiworld action: start` runs Archipelago's `Generate.py` first if the multiworld hasn't been
   generated yet (seed from the `/setup-multiworld` form, random if empty), producing a
   `.archipelago` multidata archive, then launches `MultiServer.py` for it;
   `/stats` and
   `/hints` query the running server over its websocket protocol as a spectator
   (`scripts/ap_probe.py`) and report checks per player, completion status, hint
   points, gamewide totals and hints. Worlds that ship a per-player file in the
-  seed zip (e.g. Minecraft's `.apmc`) get it **posted in the channel `/start`
+  seed zip (e.g. Minecraft's `.apmc`) get it **posted in the channel the `/multiworld action: start`
   was run in**, with each player mentioned (posted, not DM'd, so it also works
   for users who never opened a DM with the app); the same happens when a
   player `/register`s into an already-generated multiworld.
@@ -147,10 +147,8 @@ Roles are assigned by Discord ID:
   - `/profile` shows your role and registration; `/profile responses: private` makes **all** replies to your commands private (only you see them) — choice labels say "private — only I see the replies" / "public — everyone sees the replies (default)"
 - `/setup-multiworld` — host: create a multiworld (always opens a modal: name + optional join password + optional admin password + optional seed, random if empty) and reset player registrations — everyone must `/register` again. The join password is what players use to connect (`--password`); the admin password (`--server_password`) enables `!admin` remote admin for humans — the bridge itself always uses the server console, and neither password is ever echoed back
 - `/upload-apworld` — host: always opens a modal (`.apworld` file-upload field only; apworlds are global and usable in any multiworld)
-- `/start multiworld: [port:]` — host: generate the multiworld if needed, then start the Archipelago server
-- `/stop multiworld:` — host: stop the server
+- `/multiworld multiworld: action: [port:]` — host: `action: start` generates the multiworld if needed, then starts the Archipelago server (`port:` optional); `action: stop` stops the server; `action: delete` stops it if running, then deletes the multiworld and its files
 - `/status [multiworld:] [scope:]` — everyone: multiworld/server status. Without `multiworld:`, lists multiworlds — **active ones by default** (started or waiting to be started); `scope: finished` shows stopped ones, `scope: all` shows everything. With `multiworld:`, shows that one regardless of scope
-- `/delete-multiworld multiworld:` — host: stop the server if running, then delete the multiworld and its files
 - `/stats [multiworld:] [view:]` — everyone: checks per slot (`found/total`, %, status, hint points) by default; `view: multiworld` shows gamewide totals, hints, seed
 - `/hints [multiworld:]` — players: your own hints (disable with `HINTS_ENABLED=false`)
 - `/received [multiworld:] [scope:]` — players: items sent to your slots (what was unlocked for you, by whom, when). Default `scope: new` shows only items since you last ran it; `scope: all` shows the full list. "When" is read from the server log
@@ -159,7 +157,7 @@ Roles are assigned by Discord ID:
 
 Typical flow: owner runs `/app-admin` in the app's DM to set hosts/guilds/log channel → host runs `/setup-multiworld`
 (resets player registrations) → players `/register multiworld: <name>` (registers + joins) → host
-`/upload-apworld` (optional) → host `/start` (generates the multiworld if needed,
+`/upload-apworld` (optional) → host `/multiworld action: start` (generates the multiworld if needed,
 then runs the server) → everyone watches `/stats`, players check `/hints`.
 
 ## Configuration (`.env`)
@@ -182,7 +180,7 @@ self-update settings, and Archipelago source settings.
 npm install
 npm test          # unit + interaction dispatch tests (no Discord/AP needed)
 npm start         # requires the env vars; AP_DIR/AP_PYTHON point at an
-                  # Archipelago checkout + venv for /start, /stats
+                  # Archipelago checkout + venv for /multiworld action: start, /stats
 ```
 
 Layout: `src/index.js` (entrypoint: health server + discord.js client login and

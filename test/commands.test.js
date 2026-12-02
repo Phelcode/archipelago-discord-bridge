@@ -57,7 +57,7 @@ test('help walks each role through their own steps', async () => {
   assert.match(owner, /role: owner/);
   assert.match(owner, /\/app-admin/);
   assert.match(owner, /\/setup-multiworld/);
-  assert.match(owner, /\/start multiworld:/);
+  assert.match(owner, /\/multiworld multiworld: <name> action: start/);
 
   const hostCtx = makeCtx({ userId: 'host-1' });
   hostCtx.db.addHost('host-1');
@@ -355,7 +355,7 @@ test('status with no games explains how to create one', async () => {
   assert.match(out, /\/setup-multiworld/);
 });
 
-test('delete-multiworld stops a running server, removes the db entry and files', async () => {
+test('/multiworld action: delete stops a running server, removes the db entry and files', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [], pid: 12345 });
@@ -365,29 +365,29 @@ test('delete-multiworld stops a running server, removes the db entry and files',
   let stopped = false;
   ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; }, isServerProcessAlive: () => true };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('delete-multiworld', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } }));
   assert.match(out, /Deleted multiworld \*\*g\*\*/);
   assert.equal(stopped, true);
   assert.equal(ctx.db.getMultiworld('g'), null);
   assert.equal(fs.existsSync(dir), false);
 });
 
-test('delete-multiworld does not touch a stopped game server but still removes it', async () => {
+test('/multiworld action: delete does not touch a stopped game server but still removes it', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'stopped', userIds: [] });
   let stopped = false;
   ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; } };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('delete-multiworld', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } }));
   assert.match(out, /Deleted multiworld/);
   assert.equal(stopped, false);
   assert.equal(ctx.db.getMultiworld('g'), null);
 });
 
-test('delete-multiworld on an unknown game fails clearly', async () => {
+test('/multiworld action: delete on an unknown multiworld fails clearly', async () => {
   const ctx = makeCtx();
   ctx.options = { multiworld: 'nope' };
-  await assert.rejects(() => handleCommand('delete-multiworld', ctx), /Unknown multiworld/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } })), /Unknown multiworld/);
 });
 
 test('received reads item sends from the server log (what/who/when); new by default, all with scope: all', async () => {
@@ -656,14 +656,14 @@ test('setup-multiworld modal stores name/password/seed; /start generates then ru
     isServerProcessAlive: () => true,
   };
   startCtx.options = { game: 'modal-game' };
-  const startOut = await handleCommand('start', startCtx);
+  const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } }));
   assert.equal(generatedWith, 424242);
   assert.match(startOut, /Generated multiworld/);
   assert.match(startOut, /running/);
   assert.equal(startCtx.db.getMultiworld('modal-game').status, 'running');
   assert.equal(startCtx.db.getMultiworld('modal-game').seedNumber, 424242);
 
-  await assert.rejects(() => handleCommand('start', startCtx), /already running/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } })), /already running/);
 });
 
 test('setup-multiworld rejects a non-integer seed in the form', async () => {
@@ -673,7 +673,7 @@ test('setup-multiworld rejects a non-integer seed in the form', async () => {
   await assert.rejects(() => handleCommand('setup-multiworld', ctx), /integer/);
 });
 
-test('start reuses an existing generation', async () => {
+test('/multiworld action: start reuses an existing generation', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   const zip = path.join(ctx.config.dataDir, 'x.zip');
   fs.writeFileSync(zip, 'PK');
@@ -687,21 +687,21 @@ test('start reuses an existing generation', async () => {
     isServerProcessAlive: () => true,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.equal(genCalled, false);
   assert.match(out, /running/);
   assert.doesNotMatch(out, /Generated multiworld/);
 });
 
-test('start with a bad stored seed fails clearly and stays in setup', async () => {
+test('/multiworld action: start with a bad stored seed fails clearly and stays in setup', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'setup', userIds: [], requestedSeed: 'abc' });
   ctx.options = { multiworld: 'g' };
-  await assert.rejects(() => handleCommand('start', ctx), /integer/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } })), /integer/);
   assert.equal(ctx.db.getMultiworld('g').status, 'setup');
 });
 
-test('start DMs each member their per-player file from the generated zip (e.g. Minecraft .apmc)', async () => {
+test('/multiworld action: start posts each member their per-player file from the generated zip (e.g. Minecraft .apmc)', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   const zip = path.join(ctx.config.dataDir, 'AP_9.zip');
@@ -722,7 +722,7 @@ test('start DMs each member their per-player file from the generated zip (e.g. M
     isServerProcessAlive: () => false,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.match(out, /Player files posted in this channel/);
   assert.equal(posts.length, 1);
   assert.match(posts[0].text, /Player files for multiworld \*\*g\*\*/);
@@ -732,7 +732,7 @@ test('start DMs each member their per-player file from the generated zip (e.g. M
   assert.equal(posts[0].files[0].attachment.toString(), 'alice-apmc');
 });
 
-test('start with a zip that has no player files (or a broken zip) does not fail or DM', async () => {
+test('/multiworld action: start with a zip that has no player files (or a broken zip) does not fail or post', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   const zip = path.join(ctx.config.dataDir, 'AP_1.zip');
@@ -749,7 +749,7 @@ test('start with a zip that has no player files (or a broken zip) does not fail 
     isServerProcessAlive: () => false,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.match(out, /running/);
   assert.doesNotMatch(out, /Player files posted/);
   assert.equal(posts.length, 0);
@@ -1274,4 +1274,26 @@ test('/option is host-only and runs on the server console', async () => {
   g.status = 'stopped';
   ctx.db.setMultiworld('g', g);
   await assert.rejects(() => handleCommand('option', ctx), /not running/);
+});
+
+test('/multiworld routes actions to start/stop/delete and rejects unknown actions', async () => {
+  assert.equal(PERMISSIONS.multiworld, 'host');
+  assert.ok(!PERMISSIONS.start && !PERMISSIONS.stop && !PERMISSIONS['delete-multiworld'], 'old lifecycle commands are gone');
+  const byName = Object.fromEntries(COMMAND_DEFINITIONS.map((d) => [d.name, d]));
+  const actionOpt = byName.multiworld.options.find((o) => o.name === 'action');
+  assert.deepEqual(actionOpt.choices.map((c) => c.value), ['start', 'stop', 'delete']);
+
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, pid: 12345, userIds: [] });
+  let stopped = false;
+  ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; } };
+  ctx.options = { multiworld: 'g', action: 'stop' };
+  const out = await handleCommand('multiworld', ctx);
+  assert.match(out, /Stopped multiworld \*\*g\*\*/);
+  assert.equal(stopped, true);
+  assert.equal(ctx.db.getMultiworld('g').status, 'stopped');
+
+  ctx.options = { multiworld: 'g', action: 'explode' };
+  await assert.rejects(() => handleCommand('multiworld', ctx), /Unknown action/);
 });
