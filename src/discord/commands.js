@@ -1205,6 +1205,15 @@ const handlers = {
     if (mw.spoilerAccess !== 'public' && !canHost(ctx.db, ctx.config, ctx.userId)) {
       throw new UserError(`Spoiler search is host-only for **${mw.name}** — set spoilers: public in /setup-multiworld to allow everyone.`);
     }
+    // Legacy multiworlds (created before spoiler support) may lack mw.spoiler;
+    // recover it from the output dir or the multidata zip and persist it.
+    if (!mw.spoiler || !fs.existsSync(mw.spoiler)) {
+      const found = ctx.ap.findSpoilerFile(ctx.config, mw);
+      if (found) {
+        mw.spoiler = found;
+        ctx.db.setMultiworld(mw.name, mw);
+      }
+    }
     const entries = ctx.ap.loadSpoilerIndex(ctx.config, mw).locations;
     // found = locations already sent out, per the server log (same source as /received)
     const found = new Set();
