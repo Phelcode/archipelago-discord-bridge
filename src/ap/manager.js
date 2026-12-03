@@ -435,6 +435,57 @@ export function parseConnectionEvents(logFile) {
   }
 }
 
+// AP spoiler "Locations:" section lines are "<location> (<finder>): <item> (<receiver>)"
+// with multiple players, or "<location>: <item>" with one player. Item names can
+// themselves contain ": " (e.g. "Bundle: X"), so the player suffixes are the
+// reliable anchors.
+export function parseSpoilerText(text) {
+  const lines = String(text).split('\n');
+  const start = lines.findIndex((l) => l.trim() === 'Locations:');
+  const entries = [];
+  if (start >= 0) {
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim()) {
+        if (entries.length) break; // blank line after entries ends the section
+        continue;
+      }
+      if (/^[A-Za-z][A-Za-z ]*:$/.test(line.trim())) break; // next section header, e.g. "Playthrough:"
+      let m = line.match(/^\s*(.*?) \(([^)]+)\): (.*?) \(([^)]+)\)\s*$/); // loc (finder): item (receiver)
+      if (m) {
+        entries.push({ location: m[1], finder: m[2], item: m[3], receiver: m[4] });
+        continue;
+      }
+      m = line.match(/^\s*(.*?): (.*?) \(([^)]+)\)\s*$/); // loc: item (receiver)
+      if (m) {
+        entries.push({ location: m[1], finder: null, item: m[2], receiver: m[3] });
+        continue;
+      }
+      m = line.match(/^\s*(.*?): (.*?)\s*$/); // loc: item (single player)
+      if (m) entries.push({ location: m[1], finder: null, item: m[2], receiver: null });
+    }
+  }
+  return entries;
+}
+
+// Parsed spoiler entries for a multiworld, cached as spoiler.json next to the
+// multiworld dir; re-indexed lazily when missing (e.g. generated before this
+// feature existed).
+export function loadSpoilerIndex(config, mw) {
+  const indexFile = path.join(multiworldDir(config, mw), 'spoiler.json');
+  try {
+    return JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+  } catch { /* re-index below */ }
+  if (!mw.spoiler || !fs.existsSync(mw.spoiler)) {
+    throw new Error(`No spoiler for multiworld "${mw.name}" — generate it first (/multiworld action: start).`);
+  }
+  const entries = parseSpoilerText(fs.readFileSync(mw.spoiler, 'utf8'));
+  try {
+    fs.writeFileSync(indexFile, JSON.stringify(entries));
+  } catch { /* best effort */ }
+  return entries;
+}
+
 export async function probe(config, mw, mode, slot, timeoutMs, knownSlots, onlySlots) {
   const slots = knownSlots || [];
   const req = { mode, slot: slot ?? null, only: onlySlots?.length ? onlySlots : null };

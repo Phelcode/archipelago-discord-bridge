@@ -6,6 +6,7 @@ import { ModalBuilder, LabelBuilder, FileUploadBuilder, TextInputBuilder, TextIn
 import { roleOf, canHost, isOwner } from './permissions.js';
 import { userIdsOf } from '../store.js';
 import * as ap from '../ap/manager.js';
+import { searchEntries } from '../search.js';
 
 export class UserError extends Error {}
 
@@ -116,6 +117,19 @@ export const COMMAND_DEFINITIONS = [
     ],
   },
   { name: 'hints', description: 'Show your hints (if hints are enabled)', options: [multiworldOption(false)] },
+  {
+    name: 'spoiler',
+    description: 'Search the multiworld spoiler (unfound matches, ranked by similarity)',
+    options: [
+      {
+        name: 'search', description: 'Search the spoiler', type: 1,
+        options: [
+          { name: 'text', description: 'Item or location name to search for', type: STRING, required: true },
+          multiworldOption(false),
+        ],
+      },
+    ],
+  },
   {
     name: 'received',
     description: 'Items sent to you in a multiworld (what was unlocked for you, by whom, when)',
@@ -315,6 +329,7 @@ export const PERMISSIONS = {
   status: 'all',
   stats: 'all',
   hints: 'all',
+  spoiler: 'all',
   received: 'all',
 };
 
@@ -373,6 +388,7 @@ export function setupGameModal() {
       textField('password', 'Join password (optional)', { required: false }),
       textField('admin_password', 'Admin password (optional)', { required: false }),
       textField('seed', 'Seed (optional, random if empty)', { required: false, maxLength: 20 }),
+      textField('spoilers', 'Spoiler access (optional)', { required: false, description: 'host (default) or public — public lets everyone /spoiler search' }),
     );
 }
 
@@ -427,6 +443,7 @@ export const COMMAND_SUMMARIES = {
   status: 'Multiworlds and server status (active by default; scope: finished|all)',
   stats: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
   hints: 'Your hints (if hints are enabled)',
+  spoiler: 'Search the spoiler for unfound matches, ranked (host-only unless the multiworld allows public spoilers)',
   received: 'Items sent to you (what/who/when) — new since last check by default, scope: all for the full list',
   'app-admin': '[owner, app DM only] App settings form: command guilds, log channel, host roles',
 };
@@ -1002,6 +1019,11 @@ const handlers = {
     if (!name) throw new UserError('Provide a multiworld name.');
     const password = ctx.options.password || ctx.modal?.fields?.password || null;
     const adminPassword = String(ctx.options.admin_password ?? ctx.modal?.fields?.admin_password ?? '').trim() || null;
+    const spoilersRaw = String(ctx.options.spoilers ?? ctx.modal?.fields?.spoilers ?? '').trim().toLowerCase();
+    if (spoilersRaw && !['host', 'public'].includes(spoilersRaw)) {
+      throw new UserError('spoilers: must be "host" (default) or "public".');
+    }
+    const spoilerAccess = spoilersRaw || 'host';
     const seedRaw = String(ctx.options.seed ?? ctx.modal?.fields?.seed ?? '').trim();
     if (seedRaw !== '' && !Number.isInteger(Number(seedRaw))) throw new UserError('Seed must be an integer.');
     const slug = ctx.ap.slugify(name);
@@ -1019,6 +1041,7 @@ const handlers = {
       displayName: name,
       password: password || null,
       adminPassword,
+      spoilerAccess,
       createdBy: ctx.userId,
       status: 'setup',
       userIds: [],
@@ -1158,6 +1181,39 @@ const handlers = {
   // Owner-only app administration via modal (user-install/DM only — never in
   // guilds). Empty fields leave the current value unchanged; set values are
   // persisted in the store and applied to the live config.
+  // /spoiler search <text>: plain token search over the spoiler's Locations
+  // section. Returns only UNFOUND matches (locations not yet sent, per the
+  // server log), ranked by similarity. Host/owner always; everyone else only
+  // when the multiworld was set up with spoilers: public.
+  async spoiler(ctx) {
+    if (ctx.subcommand !== 'search') throw new UserError('Unknown subcommand — use /spoiler search.');
+    const text = String(ctx.subOptions.text || '').trim();
+    if (!text) throw new UserError('Provide text: to search for.');
+    const mw = resolveMultiworld(ctx, ctx.subOptions.multiworld);
+    if (mw.spoilerAccess !== 'public' && !canHost(ctx.db, ctx.config, ctx.userId)) {
+      throw new UserError(`Spoiler search is host-only for **${mw.name}** — set spoilers: public in /setup-multiworld to allow everyone.`);
+    }
+    const entries = ctx.ap.loadSpoilerIndex(ctx.config, mw);
+    // found = locations already sent out, per the server log (same source as /received)
+    const found = new Set();
+    if (mw.status === 'running') {
+      const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
+      for (const s of ctx.ap.parseItemSends(logFile)) found.add(s.location);
+    }
+    const ranked = searchEntries(entries, text);
+    const unfound = ranked.filter((e) => !found.has(e.location));
+    const shown = unfound.slice(0, 10);
+    const lines = [
+      `**Spoiler search in "${mw.name}" for "${text}"** — ${unfound.length} unfound match${unfound.length === 1 ? '' : 'es'}${ranked.length > unfound.length ? ` (${ranked.length - unfound.length} already found)` : ''}:`,
+    ];
+    for (const e of shown) {
+      lines.push(`• **${e.item}** at \`${e.location}\`${e.finder ? ` (${e.finder}'s world)` : ''}${e.receiver ? ` → ${e.receiver}` : ''}`);
+    }
+    if (unfound.length > shown.length) lines.push(`… +${unfound.length - shown.length} more — refine the search text.`);
+    if (!unfound.length) lines.push('(none unfound — try a broader search text)');
+    return lines.join('\n');
+  },
+
   async 'app-admin'(ctx) {
     const f = ctx.modal?.fields || {};
     const notes = [];
