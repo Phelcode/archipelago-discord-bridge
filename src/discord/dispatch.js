@@ -142,7 +142,7 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
     }
     // These commands always answer with a modal (file upload / form fields).
     if (ALWAYS_MODAL[name]) {
-      await interaction.showModal(ALWAYS_MODAL[name]());
+      await interaction.showModal(ALWAYS_MODAL[name]({ config, db }));
       return;
     }
     const ephemeral = wantsPrivate || EPHEMERAL_COMMANDS.has(name);

@@ -507,6 +507,46 @@ test('app-admin modal sets guilds, log channel and hosts (persisted + applied to
   await handleCommand('app-admin', ctx);
   assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
   assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
+
+  // removing one entry keeps the others (field replaces the whole list)
+  ctx.modal = { fields: { guilds: '222', log_channel: '', hosts: '<@555>' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['222'], logChannelId: '333' });
+  assert.deepEqual(ctx.db.data.hosts, ['555']);
+
+  // "none" clears the field entirely
+  ctx.modal = { fields: { guilds: 'none', log_channel: 'none', hosts: 'none' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: [], logChannelId: null });
+  assert.deepEqual(ctx.db.data.hosts, []);
+});
+
+test('appAdminModal pre-fills fields with current values', () => {
+  const ctx = makeCtx({ userId: 'owner-1' });
+  ctx.db.setSettings({ guildIds: ['111', '222'], logChannelId: '333' });
+  ctx.db.setHosts(['444', '555']);
+  ctx.config.discordGuildIds = ['111', '222'];
+  ctx.config.logChannelId = '333';
+  const modal = appAdminModal({ config: ctx.config, db: ctx.db });
+  const json = modal.toJSON();
+  const values = {};
+  for (const comp of json.components) {
+    const input = comp.component;
+    if (input?.custom_id) values[input.custom_id] = input.value;
+  }
+  assert.equal(values.guilds, '111, 222');
+  assert.equal(values.log_channel, '333');
+  assert.equal(values.hosts, '<@444>, <@555>');
+  // empty current values -> no pre-fill (Discord rejects empty setValue)
+  const empty = appAdminModal({ config: { discordGuildIds: [], logChannelId: null }, db: ctx.db });
+  ctx.db.setHosts([]);
+  const json2 = appAdminModal({ config: { discordGuildIds: [], logChannelId: null }, db: ctx.db }).toJSON();
+  for (const comp of json2.components) {
+    const input = comp.component;
+    if (input?.custom_id) assert.equal(input.value, undefined);
+  }
+  assert.ok(modal);
+  assert.ok(empty);
 });
 
 test('app-admin rejects malformed IDs', async () => {
