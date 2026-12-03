@@ -6,11 +6,14 @@ import { ModalBuilder, LabelBuilder, FileUploadBuilder, TextInputBuilder, TextIn
 import { roleOf, canHost, isOwner } from './permissions.js';
 import { userIdsOf } from '../store.js';
 import * as ap from '../ap/manager.js';
+import { searchEntries } from '../search.js';
+import { chainKey, chainSize, pickFewestChecks, expandChain, renderChainLines, fenceChainBlocks } from '../chains.js';
 
 export class UserError extends Error {}
 
 const STRING = 3;
 const INTEGER = 4;
+const BOOLEAN = 5;
 const USER = 6;
 
 const multiworldOption = (required) => ({
@@ -29,7 +32,7 @@ export const COMMAND_DEFINITIONS = [
   },
   {
     name: 'profile',
-    description: 'Show your role/registration and choose who can see replies to your commands',
+    description: 'Show your role/registration; set reply visibility and blocked (item DM) status',
     options: [
       {
         name: 'responses',
@@ -41,13 +44,29 @@ export const COMMAND_DEFINITIONS = [
           { name: 'public — everyone sees the replies (default)', value: 'public' },
         ],
       },
+      {
+        name: 'blocked',
+        description: 'Get a DM when someone sends you an item',
+        type: STRING,
+        required: false,
+        choices: [
+          { name: 'yes — DM me on incoming items', value: 'yes' },
+          { name: 'no — default, no DMs', value: 'no' },
+        ],
+      },
     ],
   },
   {
-    name: 'release',
-    description: '[host] Release a player (like AP !release): sends out all their remaining items',
+    name: 'manage',
+    description: '[host] Manage a player on the server (opens a form)',
+    options: [],
+  },
+  {
+    name: 'option',
+    description: '[host] Set a server option (AP console /option, e.g. hint_cost, release_mode)',
     options: [
-      { name: 'player', description: 'Slot name or @user to release', type: STRING, required: true },
+      { name: 'option', description: 'Option name', type: STRING, required: true },
+      { name: 'value', description: 'Option value', type: STRING, required: true },
       multiworldOption(false),
     ],
   },
@@ -55,12 +74,21 @@ export const COMMAND_DEFINITIONS = [
   { name: 'setup-multiworld', description: '[host] Create a new multiworld (opens a form)', options: [] },
   { name: 'upload-apworld', description: '[host] Upload a custom .apworld file (usable in every multiworld; opens an upload form)', options: [] },
   {
-    name: 'start',
-    description: '[host] Generate the multiworld if needed, then start the Archipelago server',
-    options: [multiworldOption(true), { name: 'port', description: 'Port to listen on (optional)', type: INTEGER, required: false }],
+    name: 'multiworld',
+    description: '[host] Start, stop or delete a multiworld',
+    options: [
+      multiworldOption(true),
+      {
+        name: 'action', description: 'What to do with it', type: STRING, required: true,
+        choices: [
+          { name: 'start — generate if needed, then run the server', value: 'start' },
+          { name: 'stop — stop the server', value: 'stop' },
+          { name: 'delete — stop if running, then delete the multiworld and its files', value: 'delete' },
+        ],
+      },
+      { name: 'port', description: 'Port to listen on (start only, optional)', type: INTEGER, required: false },
+    ],
   },
-  { name: 'stop', description: '[host] Stop the Archipelago server for a multiworld', options: [multiworldOption(true)] },
-  { name: 'delete-multiworld', description: '[host] Delete a multiworld and its files', options: [multiworldOption(true)] },
   {
     name: 'status',
     description: 'Show multiworlds and server status (active multiworlds by default)',
@@ -76,9 +104,36 @@ export const COMMAND_DEFINITIONS = [
       },
     ],
   },
-  { name: 'stats', description: 'Per-slot stats: checks found / total and connection status', options: [multiworldOption(false)] },
-  { name: 'multiworld-stats', description: 'Multiworld-wide totals: checks found/total, hints, seed', options: [multiworldOption(false)] },
+  {
+    name: 'stats',
+    description: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
+    options: [
+      multiworldOption(false),
+      {
+        name: 'view', description: 'What to show', type: STRING, required: false,
+        choices: [
+          { name: 'slots — per-slot checks and status (default)', value: 'slots' },
+          { name: 'multiworld — gamewide totals, hints, seed', value: 'multiworld' },
+        ],
+      },
+    ],
+  },
   { name: 'hints', description: 'Show your hints (if hints are enabled)', options: [multiworldOption(false)] },
+  {
+    name: 'spoiler',
+    description: 'Search the multiworld spoiler (unfound matches, ranked by similarity)',
+    options: [
+      {
+        name: 'search', description: 'Search the spoiler', type: 1,
+        options: [
+          { name: 'text', description: 'Item or location name to search for', type: STRING, required: true },
+          { name: 'map', description: 'Also show the full requirement chain for the match that needs the fewest checks', type: BOOLEAN, required: false },
+          { name: 'depth', description: 'With map:true, limit the chain to this many requirement hops (default: full chain)', type: INTEGER, required: false },
+          multiworldOption(false),
+        ],
+      },
+    ],
+  },
   {
     name: 'received',
     description: 'Items sent to you in a multiworld (what was unlocked for you, by whom, when)',
@@ -93,28 +148,10 @@ export const COMMAND_DEFINITIONS = [
       },
     ],
   },
-  { name: 'block', description: 'Mark yourself blocked — you get a DM when someone sends you an item' },
-  { name: 'unblock', description: 'Mark yourself unblocked (default; no DMs for incoming items)' },
   {
-    name: 'role',
-    description: '[owner] Manage roles',
-    options: [
-      {
-        name: 'add', description: 'Assign a role to a user', type: 1,
-        options: [
-          { name: 'user', description: 'The Discord user', type: USER, required: true },
-          { name: 'role', description: 'The role to assign', type: STRING, required: true, choices: [{ name: 'host', value: 'host' }] },
-        ],
-      },
-      {
-        name: 'remove', description: 'Remove a role from a user', type: 1,
-        options: [
-          { name: 'user', description: 'The Discord user', type: USER, required: true },
-          { name: 'role', description: 'The role to remove', type: STRING, required: true, choices: [{ name: 'host', value: 'host' }] },
-        ],
-      },
-      { name: 'list', description: 'List role assignments', type: 1, options: [] },
-    ],
+    name: 'app-admin',
+    description: '[owner, app DM only] App settings form: command guilds, log channel, host roles',
+    options: [],
   },
 ];
 
@@ -123,17 +160,24 @@ export const COMMAND_DEFINITIONS = [
 // USER_INSTALL=1; GUILD=0, BOT_DM=1, PRIVATE_CHANNEL=2.
 export const INTEGRATION_TYPES_BOTH = [0, 1];
 export const CONTEXTS_ALL = [0, 1, 2];
+// Owner-only app administration: registered for user installs only and DM
+// contexts only, so it never shows up in guilds. Discord has no per-user
+// command registration, so "only the owner" is additionally enforced in code
+// (PERMISSIONS). GUILD_INSTALL=0, USER_INSTALL=1; BOT_DM=1, PRIVATE_CHANNEL=2.
+const USER_INSTALL_ONLY = { integration_types: [1], contexts: [1, 2] };
+export const USER_ONLY_COMMANDS = new Set(['app-admin']);
 
 export function globalCommandPayload(definitions) {
   return definitions.map((def) => ({
     ...def,
-    integration_types: INTEGRATION_TYPES_BOTH,
-    contexts: CONTEXTS_ALL,
+    ...(USER_ONLY_COMMANDS.has(def.name) ? USER_INSTALL_ONLY : { integration_types: INTEGRATION_TYPES_BOTH, contexts: CONTEXTS_ALL }),
   }));
 }
 
+// Guild command sets never contain the user-only app-admin command.
 export function guildCommandPayload(definitions) {
-  return definitions.map((def) => ({ ...def, integration_types: [0], contexts: [0] }));
+  return definitions.filter((def) => !USER_ONLY_COMMANDS.has(def.name))
+    .map((def) => ({ ...def, integration_types: [0], contexts: [0] }));
 }
 
 // Registration goes through discord.js's REST layer, which handles 429
@@ -182,6 +226,21 @@ export function payloadHash(definitions, guildIds) {
   return crypto.createHash('sha256')
     .update(JSON.stringify({ global: globalCommandPayload(definitions), guild: guildCommandPayload(definitions), guildIds }))
     .digest('hex');
+}
+
+// One-shot command registration used when /app-admin changes the guild list:
+// registers now (global + the given guilds) and persists the new state hash so
+// the boot scheduler doesn't re-PUT the same set.
+export async function registerCommandsNow(client, config, opts) {
+  await registerAllCommands(client, opts);
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    fs.writeFileSync(registrationStateFile(config), JSON.stringify({
+      hash: payloadHash(opts.definitions, opts.guildIds || []),
+      lastSuccessAt: Date.now(),
+      notBefore: 0,
+    }));
+  } catch { /* best effort */ }
 }
 
 function registrationStateFile(config) {
@@ -264,33 +323,34 @@ export const PERMISSIONS = {
   register: 'all',
   unregister: 'all',
   profile: 'all',
-  release: 'host',
+  manage: 'host',
+  option: 'host',
   players: 'all',
   'setup-multiworld': 'host',
   'upload-apworld': 'host',
-  start: 'host',
-  stop: 'host',
-  'delete-multiworld': 'host',
-  role: 'owner',
+  multiworld: 'host',
+  'app-admin': 'owner',
   status: 'all',
   stats: 'all',
-  'multiworld-stats': 'all',
   hints: 'all',
+  spoiler: 'all',
   received: 'all',
-  block: 'all',
-  unblock: 'all',
 };
 
-export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'hints', 'role', 'received', 'block', 'unblock']);
+export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'hints', 'app-admin', 'received']);
 
 // Modals (components v2: File Upload type 19 / Text Input type 4 inside a Label).
 export const MODAL_REGISTER = 'bridge_register';
 export const MODAL_UPLOAD_APWORLD = 'bridge_upload_apworld';
 export const MODAL_SETUP_MULTIWORLD = 'bridge_setup_multiworld';
+export const MODAL_APP_ADMIN = 'bridge_app_admin';
+export const MODAL_MANAGE = 'bridge_manage';
 export const MODAL_PERMISSIONS = {
   [MODAL_REGISTER]: 'all',
   [MODAL_UPLOAD_APWORLD]: 'host',
   [MODAL_SETUP_MULTIWORLD]: 'host',
+  [MODAL_APP_ADMIN]: 'owner',
+  [MODAL_MANAGE]: 'host',
 };
 
 const fileUploadField = (customId, labelText) =>
@@ -298,10 +358,11 @@ const fileUploadField = (customId, labelText) =>
     .setLabel(labelText)
     .setDescription('Upload the file here')
     .setFileUploadComponent(new FileUploadBuilder().setCustomId(customId).setMinValues(1).setMaxValues(1).setRequired(true));
-const textField = (customId, labelText, { required = true, maxLength = 100 } = {}) =>
-  new LabelBuilder()
-    .setLabel(labelText)
-    .setTextInputComponent(new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength));
+const textField = (customId, labelText, { required = true, maxLength = 100, description } = {}) => {
+  const label = new LabelBuilder().setLabel(labelText);
+  if (description) label.setDescription(description);
+  return label.setTextInputComponent(new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength));
+};
 
 export function registerModal() {
   return new ModalBuilder()
@@ -328,8 +389,34 @@ export function setupGameModal() {
     .setTitle('Create multiworld')
     .addLabelComponents(
       textField('name', 'Multiworld name'),
-      textField('password', 'Server password (optional)', { required: false }),
+      textField('password', 'Join password (optional)', { required: false }),
+      textField('admin_password', 'Admin password (optional)', { required: false }),
       textField('seed', 'Seed (optional, random if empty)', { required: false, maxLength: 20 }),
+      textField('spoilers', 'Spoiler access (optional)', { required: false, description: 'host (default) or public — public lets everyone /spoiler search' }),
+    );
+}
+
+export function appAdminModal() {
+  return new ModalBuilder()
+    .setCustomId(MODAL_APP_ADMIN)
+    .setTitle('App admin settings')
+    .addLabelComponents(
+      textField('guilds', 'Guild IDs (optional)', { required: false }),
+      textField('log_channel', 'Log channel ID (optional)', { required: false }),
+      textField('hosts', 'Hosts (optional)', { required: false }),
+    );
+}
+
+export function manageModal() {
+  return new ModalBuilder()
+    .setCustomId(MODAL_MANAGE)
+    .setTitle('Manage player')
+    .addLabelComponents(
+      textField('player', 'Player (slot name or @user)'),
+      textField('action', 'Action', { description: 'One of: release, collect, alias, hint, send, send-location' }),
+      textField('argument', 'Argument (optional)', { required: false, description: 'Alias / item / location / hint target, per action' }),
+      textField('amount', 'Amount (optional; send only, 1-100)', { required: false }),
+      textField('multiworld', 'Multiworld (optional)', { required: false }),
     );
 }
 
@@ -338,6 +425,8 @@ export const ALWAYS_MODAL = {
   register: registerModal,
   'upload-apworld': uploadApworldModal,
   'setup-multiworld': setupGameModal,
+  'app-admin': appAdminModal,
+  manage: manageModal,
 };
 
 const STATUS_NAMES = { 0: 'offline', 5: 'connected', 10: 'ready', 20: 'playing', 30: 'goal reached' };
@@ -348,22 +437,19 @@ export const COMMAND_SUMMARIES = {
   glossary: 'Archipelago terms used here (multiworld, world, slot, seed, room, yaml, apworld, check, hint, release)',
   register: 'Register a world/slot (upload your .yaml in the form); repeat for more; multiworld: auto-joins it',
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
-  profile: 'Your role/registration; set private or public replies',
-  release: '[host] Release a player (AP !release) — sends out all their remaining items',
+  profile: 'Your role/registration; set private/public replies and blocked (item DM) status',
+  manage: '[host] Manage a player on the server (form: action release/collect/alias/hint/send/send-location)',
+  option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
   'setup-multiworld': '[host] Create a multiworld (opens a form)',
   'upload-apworld': '[host] Upload a .apworld (usable in every multiworld; opens a form)',
-  start: '[host] Generate the multiworld if needed, then start the server',
-  stop: '[host] Stop the server',
-  'delete-multiworld': '[host] Delete a multiworld and its files',
+  multiworld: '[host] Start/stop/delete a multiworld (action: start|stop|delete, start takes port:)',
   status: 'Multiworlds and server status (active by default; scope: finished|all)',
-  stats: 'Per-slot checks found/total and connection status',
-  'multiworld-stats': 'Multiworld totals: checks found/total, hints, seed',
+  stats: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
   hints: 'Your hints (if hints are enabled)',
+  spoiler: 'Search the spoiler for unfound matches, ranked; map:true adds the full requirement chain (fewest-checks match), depth:N limits hops (host-only unless public spoilers)',
   received: 'Items sent to you (what/who/when) — new since last check by default, scope: all for the full list',
-  block: 'Mark yourself blocked — get a DM when someone sends you an item',
-  unblock: 'Mark yourself unblocked (default)',
-  role: '[owner] Assign or remove host roles',
+  'app-admin': '[owner, app DM only] App settings form: command guilds, log channel, host roles',
 };
 
 // "Active" games are started (running) or waiting to be started (set up /
@@ -444,6 +530,28 @@ export function multiworldSlots(db, mw) {
     for (const world of db.getWorlds(userId)) slots.push(world.slot);
   }
   return [...new Set(slots)];
+}
+
+// Resolves a player: option (slot name or @user mention) to that player's slot names.
+function slotsOfPlayer(ctx, opt) {
+  const mention = String(opt).match(/^<@!?(\d+)>$/);
+  const slots = mention ? ctx.db.getWorlds(mention[1]).map((w) => w.slot) : [opt];
+  if (!slots.length || !slots[0]) throw new UserError(`No registered player matches "${opt}".`);
+  return slots;
+}
+
+// shlex-style quoting for console command arguments (names with spaces etc.)
+const quoteArg = (s) => (/^[\w@%:.,+\-/]+$/.test(s) ? String(s) : `"${String(s).replace(/(["\\$`])/g, '\\$1')}"`);
+
+const serverReplies = (replies) => (replies?.length ? `\nServer: ${replies.join(' ')}` : '');
+
+// Runs a server console command (e.g. "send Bob Sword") on the multiworld's
+// MultiServer stdin. Console commands are not attributed to any player slot
+// in chat/log (unlike "!admin <cmd>", which the server broadcasts as
+// "<slot>: !admin <cmd>"). Host-only commands are gated by PERMISSIONS.
+async function consoleFor(ctx, mw, command) {
+  const res = await ctx.ap.consoleCommand(ctx.config, mw, command);
+  return res.replies || [];
 }
 
 // Some worlds put a per-player file at the root of the generated AP_*.zip
@@ -574,6 +682,22 @@ function formatGameStats(mw, probeResult) {
   return lines.join('\n');
 }
 
+// Marks everything received so far as seen in every running multiworld, so
+// enabling blocked DMs never replays old sends.
+function snapshotReceived(ctx) {
+  const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot);
+  if (!mySlots.length) return;
+  const prefs = ctx.db.getPreference(ctx.userId);
+  const lastReceivedIndex = { ...(prefs.lastReceivedIndex || {}) };
+  for (const mw of ctx.db.listMultiworlds()) {
+    if (mw.status !== 'running' || !userIdsOf(mw).includes(ctx.userId)) continue;
+    const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
+    const count = ctx.ap.parseItemSends(logFile).filter((s2) => mySlots.includes(s2.receiver)).length;
+    lastReceivedIndex[mw.name] = Math.max(lastReceivedIndex[mw.name] || 0, count);
+  }
+  ctx.db.setPreference(ctx.userId, 'lastReceivedIndex', lastReceivedIndex);
+}
+
 const handlers = {
   async commands(ctx) {
     const lines = ['**Commands**'];
@@ -587,32 +711,32 @@ const handlers = {
     const role = roleOf(ctx.db, ctx.config, ctx.userId);
     const lines = [`**Getting started — your role: ${role}**`, ''];
     if (isOwner(ctx.config, ctx.userId)) {
-      lines.push('You are the owner: `/role add host @user` makes someone a host.', '');
+      lines.push('You are the owner: `/app-admin` (in the app\'s DM) manages command guilds, the log channel and host roles.', '');
     }
     if (canHost(ctx.db, ctx.config, ctx.userId)) {
       lines.push(
         '**Hosting a multiworld**',
-        '1. `/setup-multiworld` — create the multiworld (form: name, optional password, optional seed)',
+        '1. `/setup-multiworld` — create the multiworld (form: name, optional join + admin passwords, optional seed)',
         '2. Players `/register multiworld: <name>` (one yaml per world/slot)',
         '3. Optional: `/upload-apworld` — add a custom AP world package (.apworld, usable in every multiworld)',
-        '4. `/start multiworld: <name>` — generates the multiworld and starts the server',
-        '5. `/stop multiworld:` stops it, `/delete-multiworld multiworld:` removes it',
-        '6. `/release multiworld: <name> player: <slot or @user>` — release a player who can\'t continue (sends out their remaining items)',
+        '4. `/multiworld multiworld: <name> action: start` — generates the multiworld if needed and starts the server',
+        '5. `/multiworld multiworld: <name> action: stop|delete` — stops the server or removes the multiworld',
+        '6. Server commands on the running multiworld: `/manage` (form: player, action release/collect/alias/hint/send/send-location — e.g. action: release sends out a stuck player\'s remaining items) and `/option` — run as AP console commands',
       );
     } else if (ctx.db.getPlayer(ctx.userId)) {
       lines.push(
         '**Playing**',
         '1. `/register [multiworld:]` — upload a yaml per world (slot); repeat to add more worlds. With `multiworld:` you also join that multiworld',
-        '2. `/stats`, `/multiworld-stats` — watch progress; `/hints`, `/received` — your hints and items',
-        '3. `/block` — get a DM when someone sends you an item; `/unblock` to stop',
+        '2. `/stats` — watch progress (view: multiworld for totals); `/hints`, `/received` — your hints and items',
+        '3. `/profile blocked: yes` — get a DM when someone sends you an item',
       );
     } else {
       lines.push(
-        '**Spectating** — `/status`, `/stats`, `/multiworld-stats`, `/players` work for everyone.',
+        '**Spectating** — `/status`, `/stats`, `/players` work for everyone.',
         'To play: `/register multiworld: <name>` — upload a yaml (one per world/slot; repeat for more) and join in one step.',
       );
     }
-    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies.');
+    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies and blocked (item DMs).');
     return lines.join('\n');
   },
 
@@ -620,8 +744,8 @@ const handlers = {
     return [
       '**Archipelago glossary** (terms as used in this app — see https://archipelago.gg/glossary/en/)',
       '',
-      '• **Multiworld** — one generated seed: all slots together with their items, locations and access rules. In this app a multiworld is what `/setup-multiworld` creates and `/start` hosts (option `multiworld:`).',
-      '• **Server / room** — a running instance of a multiworld. `/start` spawns one per multiworld; you connect to it at `host:port`.',
+      '• **Multiworld** — one generated seed: all slots together with their items, locations and access rules. In this app a multiworld is what `/setup-multiworld` creates and `/multiworld action: start` hosts (option `multiworld:`).',
+      '• **Server / room** — a running instance of a multiworld. `/multiworld action: start` spawns one per multiworld; you connect to it at `host:port`.',
       '• **World** — one player\'s randomized copy of a game. You bring one per slot via a yaml: `/register` (repeat to add more worlds).',
       '• **Slot** — a single world within a multiworld, identified by its **slot name** (the `name:` in your yaml). Items and checks belong to slots.',
       '• **Seed** — the random seed of a multiworld (unique item placement). Set in `/setup-multiworld` or random.',
@@ -630,10 +754,10 @@ const handlers = {
       '• **Item** — something shuffled between worlds; sent when a **check** is done.',
       '• **Check / location** — a place to look; checking it sends the item found there to its owner. `/stats` shows found/total per slot.',
       '• **Hint** — a pointer to where an item is (see `/hints`; costs hint points).',
-      '• **Release** — send out all remaining items of a slot (`/release`, like AP `!release`).',
-      '• **Blocked** — `/block` makes the bridge DM you when someone sends you an item.',
+      '• **Release** — send out all remaining items of a slot (`/manage` with action: release, like AP `!release`).',
+      '• **Blocked** — `/profile blocked: yes` makes the bridge DM you when someone sends you an item.',
       '',
-      'Roles in this app: **owner** (`DISCORD_OWNER_ID`), **host** (`/role add host @user`), **player** (registered), **spectator** (everyone).',
+      'Roles in this app: **owner** (`DISCORD_OWNER_ID`), **host** (assigned by the owner via `/app-admin`), **player** (registered), **spectator** (everyone).',
     ].join('\n');
   },
 
@@ -726,14 +850,23 @@ const handlers = {
   async profile(ctx) {
     const role = roleOf(ctx.db, ctx.config, ctx.userId);
     const player = ctx.db.getPlayer(ctx.userId);
-    const blocked = Boolean(ctx.db.getPreference(ctx.userId).blocked);
     const responses = ctx.options.responses;
-    let confirmation = null;
+    const blockedOpt = ctx.options.blocked;
+    const notes = [];
     if (responses !== undefined && responses !== null) {
       if (!['private', 'public'].includes(responses)) throw new UserError('responses must be "private" or "public".');
       ctx.db.setPreference(ctx.userId, 'privateResponses', responses === 'private');
-      confirmation = `✅ Replies to your commands are now **${responses === 'private' ? 'private (only you can see them)' : 'public (everyone can see them)'}**.`;
+      notes.push(`Replies to your commands are now **${responses === 'private' ? 'private (only you can see them)' : 'public (everyone can see them)'}**.`);
     }
+    if (blockedOpt !== undefined && blockedOpt !== null) {
+      if (!['yes', 'no'].includes(blockedOpt)) throw new UserError('blocked must be "yes" or "no".');
+      ctx.db.setPreference(ctx.userId, 'blocked', blockedOpt === 'yes');
+      if (blockedOpt === 'yes') snapshotReceived(ctx); // only DM for items from now on
+      notes.push(blockedOpt === 'yes'
+        ? 'You are now marked **blocked**: you get a DM only for items sent to you from now on (nothing already received is re-sent).'
+        : 'You are now **unblocked** (the default): no DMs for incoming items.');
+    }
+    const blocked = Boolean(ctx.db.getPreference(ctx.userId).blocked);
     const current = ctx.db.getPreference(ctx.userId).privateResponses
       ? 'private (only you can see them)'
       : 'public (everyone can see them) — default';
@@ -741,36 +874,12 @@ const handlers = {
       '**Your profile**',
       `Role: **${role}**`,
       player ? `Registered worlds: ${ctx.db.getWorlds(ctx.userId).map((w) => `**${w.slot}** (${w.game})`).join(', ')}` : 'Not registered — use /register (you can register several worlds, each with its own yaml)',
-      `Replies to your commands: **${current}**`,
-      'Change it with `/profile responses: private` or `/profile responses: public`.',
-      `Blocked (DM when someone sends you an item): **${blocked ? 'yes' : 'no (default)'}** — change with /block or /unblock`,
-      confirmation,
+      `Replies to your commands: **${current}** — change with \`/profile responses: private|public\``,
+      `Blocked (DM when someone sends you an item): **${blocked ? 'yes' : 'no (default)'}** — change with \`/profile blocked: yes|no\``,
+      ...notes.map((n) => `✅ ${n}`),
     ].filter(Boolean).join('\n');
   },
 
-  async block(ctx) {
-    ctx.db.setPreference(ctx.userId, 'blocked', true);
-    // Only DM for items sent from now on: mark everything received so far as
-    // seen in every running multiworld, so the watcher doesn't replay old sends.
-    const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot);
-    if (mySlots.length) {
-      const prefs = ctx.db.getPreference(ctx.userId);
-      const lastReceivedIndex = { ...(prefs.lastReceivedIndex || {}) };
-      for (const mw of ctx.db.listMultiworlds()) {
-        if (mw.status !== 'running' || !userIdsOf(mw).includes(ctx.userId)) continue;
-        const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
-        const count = ctx.ap.parseItemSends(logFile).filter((s) => mySlots.includes(s.receiver)).length;
-        lastReceivedIndex[mw.name] = Math.max(lastReceivedIndex[mw.name] || 0, count);
-      }
-      ctx.db.setPreference(ctx.userId, 'lastReceivedIndex', lastReceivedIndex);
-    }
-    return '✅ You are now marked **blocked**: you get a DM only for items sent to you from now on (nothing already received is re-sent). `/unblock` to turn it off.';
-  },
-
-  async unblock(ctx) {
-    ctx.db.setPreference(ctx.userId, 'blocked', false);
-    return '✅ You are now **unblocked** (the default): no DMs for incoming items.';
-  },
 
   async received(ctx) {
     const player = ctx.db.getPlayer(ctx.userId);
@@ -803,33 +912,78 @@ const handlers = {
     return lines.join('\n');
   },
 
-  async release(ctx) {
-    // Host-only is enforced by PERMISSIONS before this handler runs.
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+  // One form for all player-targeted server console commands (host-only via
+  // PERMISSIONS). The action maps to the AP console verb; send with amount>1
+  // becomes /send_multiple. Everything runs on the server stdin console.
+  async manage(ctx) {
+    const f = ctx.modal?.fields || {};
+    const action = String(f.action || '').trim().toLowerCase();
+    const actions = ['release', 'collect', 'alias', 'hint', 'send', 'send-location'];
+    if (!actions.includes(action)) throw new UserError(`action must be one of: ${actions.join(', ')}.`);
+    if (action === 'hint' && !ctx.config.hintsEnabled) throw new UserError('Hints are disabled on this bridge (HINTS_ENABLED=false).');
+    const mw = resolveMultiworld(ctx, String(f.multiworld || '').trim() || ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const opt = ctx.options.player;
-    const mention = opt.match(/^<@!?(\d+)>$/);
-    const slots = mention
-      ? ctx.db.getWorlds(mention[1]).map((w) => w.slot)
-      : [opt];
-    if (!slots.length || !slots[0]) throw new UserError(`No registered player matches "${opt}".`);
+    const slots = slotsOfPlayer(ctx, String(f.player || '').trim());
+    const arg = String(f.argument || '').trim();
+    const amountRaw = String(f.amount || '').trim();
+    let amount = 1;
+    if (amountRaw) {
+      amount = Number(amountRaw);
+      if (action !== 'send' || !Number.isInteger(amount) || amount < 1 || amount > 100) {
+        throw new UserError('amount: only valid with action send, as an integer 1-100.');
+      }
+    }
+    if (['alias', 'hint', 'send', 'send-location'].includes(action) && !arg) {
+      throw new UserError(`action "${action}" needs the argument field (alias/item/location/target).`);
+    }
     const replies = [];
     for (const slot of slots) {
-      const res = await ctx.ap.say(ctx.config, mw, slot, '!release');
-      if (res.replies?.length) replies.push(...res.replies);
+      const cmd =
+        action === 'release' ? `release ${quoteArg(slot)}` :
+        action === 'collect' ? `collect ${quoteArg(slot)}` :
+        action === 'alias' ? `alias ${quoteArg(slot)} ${quoteArg(arg)}` :
+        action === 'hint' ? `hint ${quoteArg(slot)} ${quoteArg(arg)}` :
+        action === 'send-location' ? `send_location ${quoteArg(slot)} ${quoteArg(arg)}` :
+        amount > 1 ? `send_multiple ${amount} ${quoteArg(slot)} ${quoteArg(arg)}` :
+        `send ${quoteArg(slot)} ${quoteArg(arg)}`;
+      replies.push(...await consoleFor(ctx, mw, cmd));
     }
-    const reply = replies.length ? `\nServer: ${replies.join(' ')}` : '';
-    return `✅ Released ${slots.map((s2) => `**${s2}**`).join(', ')} in multiworld **${mw.name}** — all their remaining items are sent out.${reply}`;
+    const verb = {
+      release: `Released ${slots.map((s) => `**${s}**`).join(', ')} — all remaining items are sent out`,
+      collect: `Collected all remaining items for ${slots.map((s) => `**${s}**`).join(', ')} (sent to them)`,
+      alias: `Set alias **${arg}** for ${slots.map((s) => `**${s}**`).join(', ')}`,
+      hint: `Sent hint for **${arg}** to ${slots.map((s) => `**${s}**`).join(', ')}`,
+      send: `Sent ${amount > 1 ? `**${amount}× ` : ''}**${arg}** to ${slots.map((s) => `**${s}**`).join(', ')}`,
+      'send-location': `Sent out location **${arg}** for ${slots.map((s) => `**${s}**`).join(', ')} (as if checked)`,
+    }[action];
+    return `✅ ${verb} in multiworld **${mw.name}**.${serverReplies(replies)}`;
   },
+
+  async option(ctx) {
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
+    const opt = String(ctx.options.option || '').trim();
+    const value = String(ctx.options.value ?? '').trim();
+    if (!opt || !value) throw new UserError('Provide option: and value:.');
+    const replies = await consoleFor(ctx, mw, `option ${quoteArg(opt)} ${quoteArg(value)}`);
+    return `✅ Server option **${opt}** set to **${value}** in multiworld **${mw.name}**.${serverReplies(replies)}`;
+  },
+
+
 
   async players(ctx) {
     const blockedTag = (userId) => (ctx.db.getPreference(userId).blocked ? ' 🔒 blocked' : '');
     if (ctx.options.multiworld) {
       const mw = resolveMultiworld(ctx, ctx.options.multiworld);
       const lines = [`**Players in "${mw.name}" (${userIdsOf(mw).length}):**`];
-      // live connection status from one overview probe (single connection)
+      // live status from one overview probe (single connection)
       let live = null;
+      // real game connections from the server log's join/leave notices: the
+      // probe daemon holds a TextOnly socket per slot, so datastorage status
+      // alone always shows every slot as connected
+      let connected = null;
       if (mw.status === 'running') {
+        connected = ctx.ap.parseConnectionEvents(path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log'));
         try {
           const ov = await ctx.ap.probe(ctx.config, mw, 'overview', null, 15000, multiworldSlots(ctx.db, mw));
           live = new Map(ov.players.map((p) => [p.name, p.status]));
@@ -837,7 +991,16 @@ const handlers = {
       }
       for (const userId of userIdsOf(mw)) {
         for (const world of ctx.db.getWorlds(userId)) {
-          const online = live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : '';
+          let online = '';
+          if (mw.status === 'running') {
+            if (connected) {
+              online = connected.has(world.slot)
+                ? (live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : ' — connected')
+                : ' — offline';
+            } else {
+              online = live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : '';
+            }
+          }
           lines.push(`• <@${userId}> — slot **${world.slot}** (${world.game})${blockedTag(userId)}${online}`);
         }
       }
@@ -859,6 +1022,12 @@ const handlers = {
     const name = String(ctx.options.name || ctx.modal?.fields?.name || '').trim();
     if (!name) throw new UserError('Provide a multiworld name.');
     const password = ctx.options.password || ctx.modal?.fields?.password || null;
+    const adminPassword = String(ctx.options.admin_password ?? ctx.modal?.fields?.admin_password ?? '').trim() || null;
+    const spoilersRaw = String(ctx.options.spoilers ?? ctx.modal?.fields?.spoilers ?? '').trim().toLowerCase();
+    if (spoilersRaw && !['host', 'public'].includes(spoilersRaw)) {
+      throw new UserError('spoilers: must be "host" (default) or "public".');
+    }
+    const spoilerAccess = spoilersRaw || 'host';
     const seedRaw = String(ctx.options.seed ?? ctx.modal?.fields?.seed ?? '').trim();
     if (seedRaw !== '' && !Number.isInteger(Number(seedRaw))) throw new UserError('Seed must be an integer.');
     const slug = ctx.ap.slugify(name);
@@ -875,6 +1044,8 @@ const handlers = {
       name: slug,
       displayName: name,
       password: password || null,
+      adminPassword,
+      spoilerAccess,
       createdBy: ctx.userId,
       status: 'setup',
       userIds: [],
@@ -887,7 +1058,7 @@ const handlers = {
       createdAt: new Date().toISOString(),
     };
     ctx.db.setMultiworld(slug, mw);
-    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again). Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
+    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again)${adminPassword ? '; admin password set (enables !admin; never shown again here)' : ''}. Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
   },
 
   async 'upload-apworld'(ctx) {
@@ -900,6 +1071,14 @@ const handlers = {
     const saved = ctx.ap.saveApworld(ctx.config, att.filename, buffer);
     const all = ctx.ap.listApworlds(ctx.config);
     return `Uploaded **${saved}** — apworlds are global and used by every multiworld (${all.length} stored: ${all.join(', ')}).`;
+  },
+
+  async multiworld(ctx) {
+    const action = String(ctx.options.action || '');
+    if (action === 'start') return handlers.start(ctx);
+    if (action === 'stop') return handlers.stop(ctx);
+    if (action === 'delete') return handlers['delete-multiworld'](ctx);
+    throw new UserError(`Unknown action "${action}" (use start, stop or delete).`);
   },
 
   async start(ctx) {
@@ -980,14 +1159,7 @@ const handlers = {
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
     const probeResult = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, multiworldSlots(ctx.db, mw));
-    return formatStats(ctx.config, mw, probeResult);
-  },
-
-  async 'multiworld-stats'(ctx) {
-    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
-    if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const probeResult = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, multiworldSlots(ctx.db, mw));
-    return formatGameStats(mw, probeResult);
+    return ctx.options.view === 'multiworld' ? formatGameStats(mw, probeResult) : formatStats(ctx.config, mw, probeResult);
   },
 
   async hints(ctx) {
@@ -1010,28 +1182,111 @@ const handlers = {
     return lines.join('\n');
   },
 
-  async role(ctx) {
-    const sub = ctx.subcommand;
-    if (sub === 'list') {
-      const lines = ['**Roles**', `• owner: <@${ctx.config.discordOwnerId}> (from .env)`];
-      for (const id of ctx.db.data.hosts) lines.push(`• host: <@${id}>`);
-      if (!ctx.db.data.hosts.length) lines.push('• host: (none)');
-      return lines.join('\n');
+  // Owner-only app administration via modal (user-install/DM only — never in
+  // guilds). Empty fields leave the current value unchanged; set values are
+  // persisted in the store and applied to the live config.
+  // /spoiler search <text>: plain token search over the spoiler's Locations
+  // section. Returns only UNFOUND matches (locations not yet sent, per the
+  // server log), ranked by similarity. Host/owner always; everyone else only
+  // when the multiworld was set up with spoilers: public.
+  async spoiler(ctx) {
+    if (ctx.subcommand !== 'search') throw new UserError('Unknown subcommand — use /spoiler search.');
+    const text = String(ctx.subOptions.text || '').trim();
+    if (!text) throw new UserError('Provide text: to search for.');
+    const mw = resolveMultiworld(ctx, ctx.subOptions.multiworld);
+    if (mw.spoilerAccess !== 'public' && !canHost(ctx.db, ctx.config, ctx.userId)) {
+      throw new UserError(`Spoiler search is host-only for **${mw.name}** — set spoilers: public in /setup-multiworld to allow everyone.`);
     }
-    if (sub === 'add' || sub === 'remove') {
-      const target = ctx.subOptions.user;
-      const role = ctx.subOptions.role;
-      if (!target) throw new UserError('Specify a user.');
-      if (role !== 'host') throw new UserError('Only the "host" role can be assigned.');
-      if (target === ctx.config.discordOwnerId) throw new UserError('The owner already has all permissions.');
-      if (sub === 'add') {
-        ctx.db.addHost(target);
-        return `Assigned role **host** to <@${target}>.`;
+    const entries = ctx.ap.loadSpoilerIndex(ctx.config, mw).locations;
+    // found = locations already sent out, per the server log (same source as /received)
+    const found = new Set();
+    if (mw.status === 'running') {
+      const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
+      for (const s of ctx.ap.parseItemSends(logFile)) found.add(s.location);
+    }
+    const ranked = searchEntries(entries, text);
+    const unfound = ranked.filter((e) => !found.has(e.location));
+    const shown = unfound.slice(0, 10);
+    const lines = [
+      `**Spoiler search in "${mw.name}" for "${text}"** — ${unfound.length} unfound match${unfound.length === 1 ? '' : 'es'}${ranked.length > unfound.length ? ` (${ranked.length - unfound.length} already found)` : ''}:`,
+    ];
+    for (const e of shown) {
+      lines.push(`• **${e.item}** at \`${e.location}\`${e.finder ? ` (${e.finder}'s world)` : ''}${e.receiver ? ` → ${e.receiver}` : ''}`);
+    }
+    if (unfound.length > shown.length) lines.push(`… +${unfound.length - shown.length} more — refine the search text.`);
+    if (!unfound.length) lines.push('(none unfound — try a broader search text)');
+
+    if (ctx.subOptions.map && unfound.length) {
+      // fewest checks: among the unfound matches, map the one whose requirement
+      // chain is smallest (edges are a minimal witness per location).
+      let chains = ctx.ap.loadChains(ctx.config, mw);
+      const target = pickFewestChecks(chains, unfound) || unfound[0];
+      const key = chainKey(target);
+      chains = await ctx.ap.ensureChainEdges(ctx.config, ctx.db, mw, key);
+      const depthOpt = ctx.subOptions.depth;
+      const depth = Number.isInteger(depthOpt) && depthOpt >= 0 ? depthOpt : Infinity;
+      const nodes = chains?.edges ? expandChain(chains, key, { depth }) : [];
+      const total = chains?.edges ? chainSize(chains, key) : 0;
+      const unfoundInChain = nodes.filter((n) => !n.repeated && !found.has(n.location)).length;
+      lines.push('');
+      lines.push(`**Chain for \`${target.location}\`${target.finder ? ` (${target.finder}'s world)` : ''}** — ${total} checks total, ${unfoundInChain} still unfound${depth !== Infinity ? `, depth ≤ ${depth}` : ''} (fewest-checks match of ${unfound.length}):`);
+      if (nodes.length) {
+        lines.push(fenceChainBlocks(renderChainLines(target, nodes, found)));
+      } else {
+        lines.push('(no chain data for this match — it may be a filler/non-progression location)');
       }
-      ctx.db.removeHost(target);
-      return `Removed role **host** from <@${target}>.`;
     }
-    throw new UserError('Unknown subcommand.');
+    return lines.join('\n');
+  },
+
+  async 'app-admin'(ctx) {
+    const f = ctx.modal?.fields || {};
+    const notes = [];
+    const guildsRaw = String(f.guilds ?? '').trim();
+    if (guildsRaw) {
+      const ids = guildsRaw.split(/[\s,]+/).filter(Boolean);
+      if (!ids.length || !ids.every((id) => /^\d+$/.test(id))) {
+        throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
+      }
+      ctx.db.setSettings({ guildIds: ids });
+      ctx.config.discordGuildIds = ids;
+      notes.push(`command guilds set to ${ids.join(', ')}`);
+      if (ctx.client) {
+        try {
+          await registerCommandsNow(ctx.client, ctx.config, { guildIds: ids, definitions: COMMAND_DEFINITIONS });
+          notes.push('commands pushed to those guilds (instant there); global set re-registered too');
+        } catch (err) {
+          notes.push(`commands not pushed yet (${err.message}) — they are registered on next boot`);
+        }
+      }
+    }
+    const logRaw = String(f.log_channel ?? '').trim();
+    if (logRaw) {
+      if (!/^\d+$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number).');
+      ctx.db.setSettings({ logChannelId: logRaw });
+      ctx.config.logChannelId = logRaw;
+      notes.push(`running-log channel set to <#${logRaw}>`);
+    }
+    const hostsRaw = String(f.hosts ?? '').trim();
+    if (hostsRaw) {
+      const ids = [];
+      for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
+        const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
+        if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
+        if (!ids.includes(m[1])) ids.push(m[1]);
+      }
+      ctx.db.setHosts(ids);
+      notes.push(`hosts set to ${ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`);
+    }
+    const lines = [
+      '**App admin settings** (empty fields = unchanged)',
+      `Owner: <@${ctx.config.discordOwnerId}>`,
+      `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only)'}${ctx.config.discordGuildIds.length ? '' : ' — set via DISCORD_GUILD_ID env or this form'}`,
+      `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via DISCORD_LOG_CHANNEL_ID env or this form)'}`,
+      `Hosts: ${ctx.db.data.hosts.length ? ctx.db.data.hosts.map((id) => `<@${id}>`).join(', ') : '(none)'}`,
+      ...(notes.length ? ['', `✅ ${notes.join('; ')}.`] : []),
+    ];
+    return lines.join('\n');
   },
 };
 
@@ -1047,5 +1302,7 @@ export async function handleModal(customId, ctx) {
   if (customId === MODAL_REGISTER) return handlers.register(ctx);
   if (customId === MODAL_UPLOAD_APWORLD) return handlers['upload-apworld'](ctx);
   if (customId === MODAL_SETUP_MULTIWORLD) return handlers['setup-multiworld'](ctx);
+  if (customId === MODAL_APP_ADMIN) return handlers['app-admin'](ctx);
+  if (customId === MODAL_MANAGE) return handlers.manage(ctx);
   throw new UserError('Unknown form.');
 }

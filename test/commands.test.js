@@ -7,8 +7,8 @@ import { Store } from '../src/store.js';
 import {
   handleCommand, handleModal, UserError,
   globalCommandPayload, guildCommandPayload, registerAllCommands,
-  registerModal, uploadApworldModal, setupGameModal, scheduleCommandRegistration, payloadHash,
-  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
+  registerModal, uploadApworldModal, setupGameModal, appAdminModal, manageModal, scheduleCommandRegistration, payloadHash,
+  ALWAYS_MODAL, COMMAND_DEFINITIONS, MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_MANAGE, PERMISSIONS, multiworldSlots } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
 import { buildZip } from './zip.js';
 
@@ -55,9 +55,9 @@ test('commands lists every command on its own line with a summary', async () => 
 test('help walks each role through their own steps', async () => {
   const owner = await handleCommand('help', makeCtx({ userId: 'owner-1' }));
   assert.match(owner, /role: owner/);
-  assert.match(owner, /\/role add host/);
+  assert.match(owner, /\/app-admin/);
   assert.match(owner, /\/setup-multiworld/);
-  assert.match(owner, /\/start multiworld:/);
+  assert.match(owner, /\/multiworld multiworld: <name> action: start/);
 
   const hostCtx = makeCtx({ userId: 'host-1' });
   hostCtx.db.addHost('host-1');
@@ -65,7 +65,7 @@ test('help walks each role through their own steps', async () => {
   assert.match(host, /role: host/);
   assert.match(host, /Hosting a multiworld/);
   assert.match(host, /\/upload-apworld/);
-  assert.doesNotMatch(host, /\/role add/);
+  assert.doesNotMatch(host, /\/app-admin/);
 
   const playerCtx = makeCtx({ userId: 'user-1' });
   playerCtx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
@@ -124,10 +124,13 @@ test('handleModal routes the register modal to the register handler', async () =
 test('setup-multiworld creates a multiworld and /register multiworld: joins the player', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
-  ctx.options = { name: 'My Game', password: 'pw' };
+  ctx.options = { name: 'My Game', password: 'pw', admin_password: 'admin-secret' };
   const out = await handleCommand('setup-multiworld', ctx);
   assert.match(out, /my-game/);
+  assert.match(out, /admin password set/);
+  assert.doesNotMatch(out, /admin-secret/, 'the admin password is never echoed back');
   assert.equal(ctx.db.getMultiworld('my-game').password, 'pw');
+  assert.equal(ctx.db.getMultiworld('my-game').adminPassword, 'admin-secret');
 
   const yaml = 'name: Alice\ngame: ChecksFinder\nChecksFinder: {}\n';
   const playerCtx = makeCtx({
@@ -224,7 +227,7 @@ test('stats renders probe output per player', async () => {
   assert.match(out, /ap\.example\.com:39001/);
 });
 
-test('multiworld-stats aggregates gamewide numbers', async () => {
+test('/stats view: multiworld aggregates gamewide numbers', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setPlayer('user-2', { slot: 'Bob', game: 'ChecksFinder' });
@@ -242,7 +245,8 @@ test('multiworld-stats aggregates gamewide numbers', async () => {
       };
     },
   };
-  const out = await handleCommand('multiworld-stats', ctx);
+  ctx.options = { view: 'multiworld' };
+  const out = await handleCommand('stats', ctx);
   assert.match(out, /3\/50\*\* \(6%\)/);
   assert.match(out, /completed \(goal\): 1/);
   assert.match(out, /Hints: 1 created, 0 found/);
@@ -351,7 +355,7 @@ test('status with no games explains how to create one', async () => {
   assert.match(out, /\/setup-multiworld/);
 });
 
-test('delete-multiworld stops a running server, removes the db entry and files', async () => {
+test('/multiworld action: delete stops a running server, removes the db entry and files', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [], pid: 12345 });
@@ -361,29 +365,29 @@ test('delete-multiworld stops a running server, removes the db entry and files',
   let stopped = false;
   ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; }, isServerProcessAlive: () => true };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('delete-multiworld', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } }));
   assert.match(out, /Deleted multiworld \*\*g\*\*/);
   assert.equal(stopped, true);
   assert.equal(ctx.db.getMultiworld('g'), null);
   assert.equal(fs.existsSync(dir), false);
 });
 
-test('delete-multiworld does not touch a stopped game server but still removes it', async () => {
+test('/multiworld action: delete does not touch a stopped game server but still removes it', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'stopped', userIds: [] });
   let stopped = false;
   ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; } };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('delete-multiworld', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } }));
   assert.match(out, /Deleted multiworld/);
   assert.equal(stopped, false);
   assert.equal(ctx.db.getMultiworld('g'), null);
 });
 
-test('delete-multiworld on an unknown game fails clearly', async () => {
+test('/multiworld action: delete on an unknown multiworld fails clearly', async () => {
   const ctx = makeCtx();
   ctx.options = { multiworld: 'nope' };
-  await assert.rejects(() => handleCommand('delete-multiworld', ctx), /Unknown multiworld/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'delete' } })), /Unknown multiworld/);
 });
 
 test('received reads item sends from the server log (what/who/when); new by default, all with scope: all', async () => {
@@ -430,21 +434,26 @@ test('received reads item sends from the server log (what/who/when); new by defa
   await assert.rejects(() => handleCommand('received', ctx), /not running/);
 });
 
-test('block/unblock toggle the blocked preference and profile shows it', async () => {
+test('/profile blocked: yes|no toggles the blocked preference and profile shows it', async () => {
   const ctx = makeCtx();
   let out = await handleCommand('profile', ctx);
   assert.match(out, /Blocked \(DM when someone sends you an item\): \*\*no \(default\)\*\*/);
-  out = await handleCommand('block', ctx);
+  ctx.options = { blocked: 'yes' };
+  out = await handleCommand('profile', ctx);
   assert.match(out, /blocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
+  ctx.options = {};
   out = await handleCommand('profile', ctx);
   assert.match(out, /Blocked.*\*\*yes\*\*/);
-  out = await handleCommand('unblock', ctx);
+  ctx.options = { blocked: 'no' };
+  out = await handleCommand('profile', ctx);
   assert.match(out, /unblocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, false);
+  ctx.options = { blocked: 'maybe' };
+  await assert.rejects(() => handleCommand('profile', ctx), /blocked must be/);
 });
 
-test('block snapshots the received cursor so only items sent from now on are DM\'d', async () => {
+test('/profile blocked: yes snapshots the received cursor so only items sent from now on are DM\'d', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
@@ -456,7 +465,8 @@ test('block snapshots the received cursor so only items sent from now on are DM\
     '[MultiServer at 2026-01-02 03:06:00,000]: (Team #1) Alice sent Potion to Bob (Tile 9)',
     '',
   ].join('\n'));
-  const out = await handleCommand('block', ctx);
+  ctx.options = { blocked: 'yes' };
+  const out = await handleCommand('profile', ctx);
   assert.match(out, /from now on/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
   // everything already sent to Alice is marked seen (sends BY Alice don't count)
@@ -479,39 +489,50 @@ test('players shows the blocked marker for blocked users', async () => {
   assert.match(out, /<@u2> — slot \*\*Bob\*\* \(ChecksFinder\) 🔒 blocked/);
 });
 
-test('role add/remove/list manage hosts', async () => {
+test('app-admin modal sets guilds, log channel and hosts (persisted + applied to config)', async () => {
+  assert.equal(PERMISSIONS['app-admin'], 'owner');
   const ctx = makeCtx({ userId: 'owner-1' });
-  ctx.subcommand = 'add';
-  ctx.subOptions = { user: 'host-9', role: 'host' };
-  const out = await handleCommand('role', ctx);
-  assert.match(out, /host-9/);
-  assert.equal(ctx.db.isHost('host-9'), true);
+  ctx.modal = { fields: { guilds: '111, 222', log_channel: '333', hosts: '<@444>, 555' }, files: {} };
+  const out = await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
+  assert.deepEqual(ctx.config.discordGuildIds, ['111', '222']);
+  assert.equal(ctx.config.logChannelId, '333');
+  assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
+  assert.match(out, /111, 222/);
+  assert.match(out, /<#333>/);
+  assert.match(out, /<@444>, <@555>/);
 
-  ctx.subcommand = 'list';
-  const list = await handleCommand('role', ctx);
-  assert.match(list, /host-9/);
-  assert.match(list, /owner-1/);
-
-  ctx.subcommand = 'remove';
-  await handleCommand('role', ctx);
-  assert.equal(ctx.db.isHost('host-9'), false);
+  // empty fields leave everything unchanged
+  ctx.modal = { fields: { guilds: '', log_channel: '', hosts: '' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
+  assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
 });
 
-test('role rejects assigning the owner', async () => {
+test('app-admin rejects malformed IDs', async () => {
   const ctx = makeCtx({ userId: 'owner-1' });
-  ctx.subcommand = 'add';
-  ctx.subOptions = { user: 'owner-1', role: 'host' };
-  await assert.rejects(() => handleCommand('role', ctx), /owner/);
+  ctx.modal = { fields: { guilds: 'not-an-id' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /guild IDs/);
+  ctx.modal = { fields: { log_channel: 'abc' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /channel ID/);
+  ctx.modal = { fields: { hosts: 'nobody' }, files: {} };
+  await assert.rejects(() => handleCommand('app-admin', ctx), /not a user mention or ID/);
 });
 
-test('command payloads support guild and user install in all contexts', () => {
+test('command payloads: app-admin is user-install/DM-only globally and never in guild sets', () => {
   const global = globalCommandPayload(COMMAND_DEFINITIONS);
   assert.ok(global.length >= 15);
   for (const def of global) {
-    assert.deepEqual(def.integration_types, [0, 1]);
-    assert.deepEqual(def.contexts, [0, 1, 2]);
+    if (def.name === 'app-admin') {
+      assert.deepEqual(def.integration_types, [1], 'app-admin: user install only');
+      assert.deepEqual(def.contexts, [1, 2], 'app-admin: DM contexts only, never guilds');
+    } else {
+      assert.deepEqual(def.integration_types, [0, 1]);
+      assert.deepEqual(def.contexts, [0, 1, 2]);
+    }
   }
   const guild = guildCommandPayload(COMMAND_DEFINITIONS);
+  assert.ok(!guild.some((d) => d.name === 'app-admin'), 'app-admin is not pushed to guilds');
   for (const def of guild) {
     assert.deepEqual(def.integration_types, [0]);
     assert.deepEqual(def.contexts, [0]);
@@ -524,6 +545,8 @@ test('form commands take no inline options and always open a modal', () => {
     register: MODAL_REGISTER,
     'upload-apworld': MODAL_UPLOAD_APWORLD,
     'setup-multiworld': MODAL_SETUP_MULTIWORLD,
+    'app-admin': MODAL_APP_ADMIN,
+    manage: MODAL_MANAGE,
   };
   for (const [name, customId] of Object.entries(expectedModal)) {
     assert.ok(ALWAYS_MODAL[name], `${name} is always-modal`);
@@ -560,7 +583,20 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   assert.equal(setup.custom_id, 'bridge_setup_multiworld');
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'name'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'password'));
+  assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'admin_password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'seed'));
+
+  const admin = appAdminModal().toJSON();
+  assert.equal(admin.custom_id, 'bridge_app_admin');
+  for (const id of ['guilds', 'log_channel', 'hosts']) {
+    assert.ok(admin.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `app-admin modal has ${id}`);
+  }
+
+  const pl = manageModal().toJSON();
+  assert.equal(pl.custom_id, 'bridge_manage');
+  for (const id of ['player', 'action', 'argument', 'amount', 'multiworld']) {
+    assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has ${id}`);
+  }
 });
 
 test('command names avoid the built-in /me and include commands + help', () => {
@@ -620,14 +656,14 @@ test('setup-multiworld modal stores name/password/seed; /start generates then ru
     isServerProcessAlive: () => true,
   };
   startCtx.options = { game: 'modal-game' };
-  const startOut = await handleCommand('start', startCtx);
+  const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } }));
   assert.equal(generatedWith, 424242);
   assert.match(startOut, /Generated multiworld/);
   assert.match(startOut, /running/);
   assert.equal(startCtx.db.getMultiworld('modal-game').status, 'running');
   assert.equal(startCtx.db.getMultiworld('modal-game').seedNumber, 424242);
 
-  await assert.rejects(() => handleCommand('start', startCtx), /already running/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } })), /already running/);
 });
 
 test('setup-multiworld rejects a non-integer seed in the form', async () => {
@@ -637,7 +673,7 @@ test('setup-multiworld rejects a non-integer seed in the form', async () => {
   await assert.rejects(() => handleCommand('setup-multiworld', ctx), /integer/);
 });
 
-test('start reuses an existing generation', async () => {
+test('/multiworld action: start reuses an existing generation', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   const zip = path.join(ctx.config.dataDir, 'x.zip');
   fs.writeFileSync(zip, 'PK');
@@ -651,21 +687,21 @@ test('start reuses an existing generation', async () => {
     isServerProcessAlive: () => true,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.equal(genCalled, false);
   assert.match(out, /running/);
   assert.doesNotMatch(out, /Generated multiworld/);
 });
 
-test('start with a bad stored seed fails clearly and stays in setup', async () => {
+test('/multiworld action: start with a bad stored seed fails clearly and stays in setup', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'setup', userIds: [], requestedSeed: 'abc' });
   ctx.options = { multiworld: 'g' };
-  await assert.rejects(() => handleCommand('start', ctx), /integer/);
+  await assert.rejects(() => handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } })), /integer/);
   assert.equal(ctx.db.getMultiworld('g').status, 'setup');
 });
 
-test('start DMs each member their per-player file from the generated zip (e.g. Minecraft .apmc)', async () => {
+test('/multiworld action: start posts each member their per-player file from the generated zip (e.g. Minecraft .apmc)', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   const zip = path.join(ctx.config.dataDir, 'AP_9.zip');
@@ -686,7 +722,7 @@ test('start DMs each member their per-player file from the generated zip (e.g. M
     isServerProcessAlive: () => false,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.match(out, /Player files posted in this channel/);
   assert.equal(posts.length, 1);
   assert.match(posts[0].text, /Player files for multiworld \*\*g\*\*/);
@@ -696,7 +732,7 @@ test('start DMs each member their per-player file from the generated zip (e.g. M
   assert.equal(posts[0].files[0].attachment.toString(), 'alice-apmc');
 });
 
-test('start with a zip that has no player files (or a broken zip) does not fail or DM', async () => {
+test('/multiworld action: start with a zip that has no player files (or a broken zip) does not fail or post', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
   const zip = path.join(ctx.config.dataDir, 'AP_1.zip');
@@ -713,7 +749,7 @@ test('start with a zip that has no player files (or a broken zip) does not fail 
     isServerProcessAlive: () => false,
   };
   ctx.options = { multiworld: 'g' };
-  const out = await handleCommand('start', ctx);
+  const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.match(out, /running/);
   assert.doesNotMatch(out, /Player files posted/);
   assert.equal(posts.length, 0);
@@ -982,39 +1018,74 @@ test('all command/option/choice names and descriptions fit Discord limits', () =
   for (const d of COMMAND_DEFINITIONS) check(d, d.name);
 });
 
-test('/release is host-only (PERMISSIONS) and always targets the given player', async () => {
-  assert.equal(PERMISSIONS.release, 'host');
-  const byName = Object.fromEntries(COMMAND_DEFINITIONS.map((d) => [d.name, d]));
-  const playerOpt = byName.release.options.find((o) => o.name === 'player');
-  assert.equal(playerOpt.required, true, 'player: has no default — must be given');
-
+test('/manage is host-only and its form maps each action to the right console command', async () => {
+  assert.equal(PERMISSIONS.manage, 'host');
+  assert.ok(!PERMISSIONS.release && !PERMISSIONS.send && !PERMISSIONS.hint, 'old per-action commands are gone');
   const ctx = makeCtx();
-  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
-  ctx.db.setPlayer('222', { slot: 'Bob', game: 'ChecksFinder' });
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'] });
-  const said = [];
-  ctx.ap = { ...realAp, say: async (config, mw, slot, text) => { said.push([slot, text]); return { ok: true, replies: ['ok'] }; } };
+  const console = [];
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { console.push(cmd); return { ok: true, replies: ['done'] }; } };
+  const form = (fields) => { ctx.modal = { fields, files: {} }; };
 
-  // by @user
-  ctx.options = { multiworld: 'g', player: '<@222>' };
-  let out = await handleCommand('release', ctx);
+  form({ player: 'Bob', action: 'release', multiworld: 'g' });
+  let out = await handleCommand('manage', ctx);
+  assert.deepEqual(console[0], 'release Bob');
   assert.match(out, /Released \*\*Bob\*\*/);
-  assert.deepEqual(said, [['Bob', '!release']]);
+  assert.match(out, /Server: done/);
 
-  // by slot name
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  await handleCommand('release', ctx);
-  assert.deepEqual(said[1], ['Bob', '!release']);
+  form({ player: '<@222>', action: 'collect', multiworld: 'g' });
+  await handleCommand('manage', ctx);
+  assert.deepEqual(console[1], 'collect Bob', '@user resolves to the slot');
 
-  // unknown @user
-  ctx.options = { multiworld: 'g', player: '<@999>' };
-  await assert.rejects(() => handleCommand('release', ctx), /No registered player/);
+  form({ player: 'Bob', action: 'alias', argument: 'Bobby', multiworld: 'g' });
+  out = await handleCommand('manage', ctx);
+  assert.deepEqual(console[2], 'alias Bob Bobby');
+  assert.match(out, /alias \*\*Bobby\*\* for \*\*Bob\*\*/);
+
+  form({ player: 'Bob', action: 'send', argument: 'Progressive Sword', multiworld: 'g' });
+  await handleCommand('manage', ctx);
+  assert.deepEqual(console[3], 'send Bob "Progressive Sword"', 'names with spaces are quoted');
+
+  form({ player: 'Bob', action: 'send', argument: 'Bombs', amount: '3', multiworld: 'g' });
+  out = await handleCommand('manage', ctx);
+  assert.deepEqual(console[4], 'send_multiple 3 Bob Bombs');
+  assert.match(out, /\*\*3× \*\*Bombs\*\*|3× \*\*Bombs\*\*/);
+
+  form({ player: 'Bob', action: 'send-location', argument: 'Tile 3', multiworld: 'g' });
+  await handleCommand('manage', ctx);
+  assert.deepEqual(console[5], 'send_location Bob "Tile 3"');
+
+  form({ player: 'Bob', action: 'hint', argument: 'Progressive Sword', multiworld: 'g' });
+  out = await handleCommand('manage', ctx);
+  assert.deepEqual(console[6], 'hint Bob "Progressive Sword"');
+  assert.match(out, /hint for \*\*Progressive Sword\*\* to \*\*Bob\*\*/);
+
+  // validation
+  form({ player: 'Bob', action: 'explode', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /action must be one of/);
+  form({ player: 'Bob', action: 'send', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /needs the argument field/);
+  form({ player: 'Bob', action: 'release', amount: '5', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /amount: only valid with action send/);
+  form({ player: '<@999>', action: 'release', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /No registered player/);
 
   // not running
-  ctx.db.getMultiworld('g').status = 'stopped';
-  ctx.db.setMultiworld('g', ctx.db.getMultiworld('g'));
-  ctx.options = { multiworld: 'g', player: 'Bob' };
-  await assert.rejects(() => handleCommand('release', ctx), /not running/);
+  const g = ctx.db.getMultiworld('g');
+  g.status = 'stopped';
+  ctx.db.setMultiworld('g', g);
+  form({ player: 'Bob', action: 'release', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /not running/);
+  g.status = 'running';
+  ctx.db.setMultiworld('g', g);
+
+  // hints disabled
+  ctx.config.hintsEnabled = false;
+  form({ player: 'Bob', action: 'hint', argument: 'x', multiworld: 'g' });
+  await assert.rejects(() => handleCommand('manage', ctx), /HINTS_ENABLED=false/);
+  ctx.config.hintsEnabled = true;
 });
 
 test('/players game: shows live connection status for a running game (single overview probe)', async () => {
@@ -1155,4 +1226,92 @@ test('/unregister releases removed slots in running multiworlds and leaves when 
   assert.equal(ctx.db.getPlayer('user-1'), null);
   assert.deepEqual(ctx.db.getMultiworld('run').userIds, []);
   assert.deepEqual(ctx.db.getMultiworld('setup').userIds, []);
+});
+
+test('/players multiworld: marks only real game connections as connected (probe TextOnly sockets ignored)', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', '222'] });
+  const dir = path.join(ctx.config.dataDir, 'multiworlds', 'g');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'server.log'), [
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Alice (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:00:00,000]: Notice (all): Bob (Team #1) viewing Archipelago has joined. Client(0.6.9), [\'AP\', \'TextOnly\'].',
+    '[MultiServer at 2026-01-02 03:01:00,000]: Notice (all): Alice (Team #1) playing G has joined. Client(0.6.9), [\'AP\'].',
+  ].join('\n') + '\n');
+  ctx.ap = {
+    ...realAp,
+    async probe() {
+      // the daemon holds a TextOnly socket per slot, so the probe alone
+      // reports everyone as connected/playing
+      return { players: [
+        { slot: 1, name: 'Alice', status: 20 },
+        { slot: 2, name: 'Bob', status: 20 },
+      ] };
+    },
+  };
+  ctx.options = { multiworld: 'g' };
+  const out = await handleCommand('players', ctx);
+  assert.match(out, /Alice.*— playing/);
+  assert.match(out, /Bob.*— offline/);
+});
+
+test('/option is host-only and runs on the server console', async () => {
+  assert.equal(PERMISSIONS.option, 'host');
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
+  const consoleCalls = [];
+  ctx.ap = { ...realAp, consoleCommand: async (config, mw, cmd) => { consoleCalls.push(cmd); return { ok: true, replies: ['Set option hint_cost to 10'] }; } };
+  ctx.options = { multiworld: 'g', option: 'hint_cost', value: '10' };
+  const out = await handleCommand('option', ctx);
+  assert.deepEqual(consoleCalls, ['option hint_cost 10']);
+  assert.match(out, /option \*\*hint_cost\*\* set to \*\*10\*\*/);
+  assert.match(out, /Server: Set option hint_cost to 10/);
+
+  const g = ctx.db.getMultiworld('g');
+  g.status = 'stopped';
+  ctx.db.setMultiworld('g', g);
+  await assert.rejects(() => handleCommand('option', ctx), /not running/);
+});
+
+test('/multiworld routes actions to start/stop/delete and rejects unknown actions', async () => {
+  assert.equal(PERMISSIONS.multiworld, 'host');
+  assert.ok(!PERMISSIONS.start && !PERMISSIONS.stop && !PERMISSIONS['delete-multiworld'], 'old lifecycle commands are gone');
+  const byName = Object.fromEntries(COMMAND_DEFINITIONS.map((d) => [d.name, d]));
+  const actionOpt = byName.multiworld.options.find((o) => o.name === 'action');
+  assert.deepEqual(actionOpt.choices.map((c) => c.value), ['start', 'stop', 'delete']);
+
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, pid: 12345, userIds: [] });
+  let stopped = false;
+  ctx.ap = { ...realAp, stopMultiworld: () => { stopped = true; return true; } };
+  ctx.options = { multiworld: 'g', action: 'stop' };
+  const out = await handleCommand('multiworld', ctx);
+  assert.match(out, /Stopped multiworld \*\*g\*\*/);
+  assert.equal(stopped, true);
+  assert.equal(ctx.db.getMultiworld('g').status, 'stopped');
+
+  ctx.options = { multiworld: 'g', action: 'explode' };
+  await assert.rejects(() => handleCommand('multiworld', ctx), /Unknown action/);
+});
+
+test('/help and /commands are in sync with the actual command set (no stale command references)', async () => {
+  const names = COMMAND_DEFINITIONS.map((d) => d.name);
+  // /commands lists every defined command exactly once, with its summary
+  const cmds = await handleCommand('commands', makeCtx());
+  for (const name of names) assert.ok(cmds.includes('• `/' + name + '`'), `/commands missing /${name}`);
+  // every backticked /command reference in help (all roles) and glossary must exist
+  for (const roleCtx of [makeCtx({ userId: 'owner-1' }), makeCtx({ userId: 'host-1' }), makeCtx({ userId: 'user-1' }), makeCtx()]) {
+    const help = await handleCommand('help', roleCtx);
+    for (const m of help.matchAll(/`(\/[a-z-]+)`/g)) {
+      assert.ok(names.includes(m[1].slice(1)), `help references unknown command ${m[1]}`);
+    }
+  }
+  const glossary = await handleCommand('glossary', makeCtx());
+  for (const m of glossary.matchAll(/`(\/[a-z-]+)`/g)) {
+    assert.ok(names.includes(m[1].slice(1)), `glossary references unknown command ${m[1]}`);
+  }
 });

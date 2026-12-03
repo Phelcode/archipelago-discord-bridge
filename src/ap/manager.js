@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { userIdsOf } from '../store.js';
@@ -214,14 +215,17 @@ export async function generateMultiworld(config, db, mw, seed) {
   }
   const outputDir = path.join(multiworldDir(config, mw), 'output');
   const seedNumber = resolveSeed(seed);
+  // scripts/ap_chains.py runs the same generation as Generate.py and also
+  // writes chains.json (the requirements graph for /spoiler ... map:true).
   const args = [
-    path.join(config.apDir, 'Generate.py'),
+    path.join(appRoot, 'scripts', 'ap_chains.py'),
     '--player_files_path', path.join(multiworldDir(config, mw), 'Players'),
     '--outputpath', outputDir,
+    '--chains_out', path.join(multiworldDir(config, mw), 'chains.json'),
     '--log_level', 'warning',
     '--seed', String(seedNumber),
   ];
-  const { stdout } = await runProcess(config, args, { env: apEnv(config, mw), game: mw });
+  const { stdout } = await runProcess(config, args, { env: apEnv(config, mw), game: mw, timeoutMs: 30 * 60 * 1000 });
   const files = fs.readdirSync(outputDir).filter((f) => f.endsWith('.zip'));
   if (files.length === 0) throw new Error(`Generation produced no .zip output.\n${stdout.slice(-2000)}`);
   files.sort();
@@ -254,14 +258,20 @@ export function startMultiworld(config, db, mw, port) {
     '--port', String(port),
     '--auto_shutdown', '0',
     '--loglevel', 'info',
-    '--release_mode', 'enabled', // lets the bridge send !release as the target slot
+    '--release_mode', 'enabled', // lets players /unregister release their own removed slots via !release
   ];
   if (multiServerSupportsLogtime(config)) args.push('--logtime');
   if (mw.password) args.push('--password', mw.password);
+  // optional admin password (set in /setup-multiworld): enables !admin remote
+  // admin for humans; the bridge itself runs console commands on stdin and
+  // never needs it. Stored per multiworld, never sent to Discord.
+  if (mw.adminPassword) args.push('--server_password', mw.adminPassword);
   const child = spawn(config.apPython, args, {
     cwd: config.apDir,
     env: apEnv(config, mw),
-    stdio: ['ignore', logStream, logStream],
+    // stdin stays a pipe: host console commands (/send, /option, ...) are
+    // written there by consoleCommand(); stdout/stderr go to the log file
+    stdio: ['pipe', logStream, logStream],
     detached: false,
   });
   child.unref();
@@ -394,6 +404,155 @@ export function parseItemSends(logFile) {
   }
 }
 
+// Join/leave notices are broadcast (and logged) as
+// "Notice (all): <name> (Team #N) <verb> <game> has joined. Client(v), [tags]."
+// resp. "... has left the game." / "... has stopped <verb> the game." Clients
+// with a TextOnly/HintGame/Tracker tag log "viewing"/"hinting"/"tracking"
+// instead of "playing" — only plain "playing" joins count as a real game
+// connection. The probe daemon holds one TextOnly socket per slot, so the
+// datastorage client_status stays set even after the real client leaves; the
+// log is the only reliable source for "currently connected".
+export function parseConnectionEventsText(text) {
+  const prefix = '^(?:(?:\\[[^\\]]+ at [^\\]]+\\]|\\[[^\\]]+\\]):?)?\\s*Notice \\(all\\): ';
+  const reJoin = new RegExp(`${prefix}(.+) \\(Team #\\d+\\) (playing|viewing|hinting|tracking) .+ has joined\\.`, 'gm');
+  const rePart = new RegExp(`${prefix}(.+) \\(Team #\\d+\\) has (left|stopped \\w+) the game\\.`, 'gm');
+  const events = [];
+  let m;
+  while ((m = reJoin.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'playing', join: true });
+  while ((m = rePart.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'left', join: false });
+  events.sort((a, b) => a.i - b.i);
+  const connected = new Set();
+  for (const e of events) {
+    if (e.join) { if (e.real) connected.add(e.name); }
+    else if (e.real) connected.delete(e.name);
+  }
+  return connected;
+}
+
+// Slot names with a real game client currently connected, parsed from the
+// server log; null when the log can't be read (caller falls back to probe).
+export function parseConnectionEvents(logFile) {
+  try {
+    return parseConnectionEventsText(fs.readFileSync(logFile, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// AP spoiler entry lines are "<location> (<finder>): <item> (<receiver>)" with
+// multiple players, or "<location>: <item>" with one player. Item names can
+// themselves contain ": " (e.g. "Bundle: X"), so the player suffixes are the
+// reliable anchors.
+function parseSpoilerEntryLine(line) {
+  let m = line.match(/^\s*(.*?) \(([^)]+)\): (.*?) \(([^)]+)\)\s*$/); // loc (finder): item (receiver)
+  if (m) return { location: m[1], finder: m[2], item: m[3], receiver: m[4] };
+  m = line.match(/^\s*(.*?): (.*?) \(([^)]+)\)\s*$/); // loc: item (receiver)
+  if (m) return { location: m[1], finder: null, item: m[2], receiver: m[3] };
+  m = line.match(/^\s*(.*?): (.*?)\s*$/); // loc: item (single player)
+  if (m && m[1] && m[2]) return { location: m[1], finder: null, item: m[2], receiver: null };
+  return null;
+}
+
+export function parseSpoilerLocations(text) {
+  const lines = String(text).split('\n');
+  const start = lines.findIndex((l) => l.trim() === 'Locations:');
+  const entries = [];
+  if (start >= 0) {
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim()) {
+        if (entries.length) break; // blank line after entries ends the section
+        continue;
+      }
+      if (/^[A-Za-z][A-Za-z ]*:$/.test(line.trim())) break; // next section header, e.g. "Playthrough:"
+      const e = parseSpoilerEntryLine(line);
+      if (e) entries.push(e);
+    }
+  }
+  return entries;
+}
+
+// The Playthrough section is "Sphere N: { <entry lines> }" — sphere N holds the
+// locations reachable once all earlier spheres' items are collected, so the
+// spheres are the recursive "what unlocks what" map.
+export function parseSpoilerPlaythrough(text) {
+  const lines = String(text).split('\n');
+  const start = lines.findIndex((l) => l.trim() === 'Playthrough:');
+  const spheres = [];
+  if (start >= 0) {
+    let current = null;
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i];
+      const head = line.match(/^(\d+): \{\s*$/);
+      if (head) {
+        current = { sphere: Number(head[1]), entries: [] };
+        spheres.push(current);
+        continue;
+      }
+      if (current && line.trim() === '}') { current = null; continue; }
+      if (current) {
+        const e = parseSpoilerEntryLine(line);
+        if (e) current.entries.push(e);
+      }
+    }
+  }
+  return spheres;
+}
+
+// Requirements graph for a multiworld (chains.json, written at generation
+// time). Returns null when absent (e.g. generated before this feature).
+export function loadChains(config, mw) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(multiworldDir(config, mw), 'chains.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// Make sure the edges for one chain key exist. Huge seeds are generated in
+// lazy mode (spheres only); the first map query for an uncovered target pays
+// one regeneration in a Python subprocess, merged into chains.json.
+export async function ensureChainEdges(config, db, mw, key) {
+  const chains = loadChains(config, mw);
+  if (!chains || chains.edges?.[key]) return chains;
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-chains-'));
+  try {
+    await runProcess(config, [
+      path.join(appRoot, 'scripts', 'ap_chains.py'),
+      '--player_files_path', path.join(multiworldDir(config, mw), 'Players'),
+      '--outputpath', tmpOut,
+      '--chains_out', path.join(multiworldDir(config, mw), 'chains.json'),
+      '--seed', String(mw.seedNumber),
+      '--target', key,
+      '--log_level', 'warning',
+    ], { env: apEnv(config, mw), multiworld: mw, timeoutMs: 30 * 60 * 1000 });
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
+  return loadChains(config, mw);
+}
+
+// Parsed spoiler for a multiworld, cached as spoiler.json next to the
+// multiworld dir; re-indexed lazily when missing (e.g. generated before this
+// feature existed). Returns { locations, playthrough }.
+export function loadSpoilerIndex(config, mw) {
+  const indexFile = path.join(multiworldDir(config, mw), 'spoiler.json');
+  try {
+    const cached = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+    if (Array.isArray(cached)) return { locations: cached, playthrough: [] }; // old cache shape
+    return cached;
+  } catch { /* re-index below */ }
+  if (!mw.spoiler || !fs.existsSync(mw.spoiler)) {
+    throw new Error(`No spoiler for multiworld "${mw.name}" — generate it first (/multiworld action: start).`);
+  }
+  const text = fs.readFileSync(mw.spoiler, 'utf8');
+  const index = { locations: parseSpoilerLocations(text), playthrough: parseSpoilerPlaythrough(text) };
+  try {
+    fs.writeFileSync(indexFile, JSON.stringify(index));
+  } catch { /* best effort */ }
+  return index;
+}
+
 export async function probe(config, mw, mode, slot, timeoutMs, knownSlots, onlySlots) {
   const slots = knownSlots || [];
   const req = { mode, slot: slot ?? null, only: onlySlots?.length ? onlySlots : null };
@@ -411,4 +570,41 @@ export async function say(config, mw, slotName, text) {
   if (response.error) response = await daemonRequest(config, mw, req, 15000, [slotName]);
   if (response.error) throw new Error(response.error);
   return response;
+}
+
+// Runs a server console command (e.g. "send Bob Sword") on the multiworld's
+// MultiServer process via its stdin — the same console a human would use, so
+// nothing is attributed to a player slot in chat (unlike "!admin <cmd>",
+// which the server broadcasts as "<slot>: !admin <cmd>"). Console replies are
+// printed to stdout, which the bridge redirects into server.log; the new tail
+// lines after the command are collected and returned as the reply.
+export async function consoleCommand(config, mw, command, waitMs = 2000) {
+  const child = runningServers.get(mw.name);
+  if (!child || !child.stdin || !child.stdin.writable) {
+    throw new Error(`The server process for "${mw.name}" is not running in this bridge process (restart it with /start).`);
+  }
+  const logFile = path.join(multiworldDir(config, mw), 'server.log');
+  let lastSize = null;
+  try { lastSize = fs.statSync(logFile).size; } catch { /* no log yet */ }
+  child.stdin.write(`/${command}\n`);
+  const deadline = Date.now() + waitMs;
+  let lastGrow = Date.now();
+  let tail = '';
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+    let size;
+    try { size = fs.statSync(logFile).size; } catch { continue; }
+    if (lastSize === null) { lastSize = size; continue; } // skip pre-existing log content
+    if (size > lastSize) {
+      const fd = fs.openSync(logFile, 'r');
+      const buf = Buffer.alloc(size - lastSize);
+      fs.readSync(fd, buf, 0, buf.length, lastSize);
+      fs.closeSync(fd);
+      tail += buf.toString('utf8');
+      lastSize = size;
+      lastGrow = Date.now();
+    } else if (tail && Date.now() - lastGrow > 400) break; // reply settled
+  }
+  const replies = tail.split('\n').map((l) => l.trim()).filter(Boolean);
+  return { ok: true, replies };
 }
