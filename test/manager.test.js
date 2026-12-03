@@ -236,7 +236,7 @@ test('startMultiworld passes --logtime only when the AP checkout supports it; lo
   startMultiworld(config, db, mw, 39111);
   await waitForFile(marker);
   assert.match(fs.readFileSync(marker, 'utf8'), /(^|\n)--logtime(\n|$)/);
-  fs.writeFileSync(path.join(apDir, 'MultiServer.py'), '# old AP without the flag\n');
+  fs.writeFileSync(path.join(apDir, 'MultiServer.py'), '# AP without the flag\n');
   fs.rmSync(marker, { force: true });
   startMultiworld(config, db, mw, 39112);
   await waitForFile(marker);

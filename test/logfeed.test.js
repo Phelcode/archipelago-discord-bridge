@@ -38,7 +38,7 @@ test('new item sends are posted to the log channel; offset advances; no replay; 
   db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [] });
   writeLog(config, db.getMultiworld('g'), [SEND_A, CHAT, JOIN]);
   const posted = [];
-  // first sighting: existing log content is skipped (no flood on boot/upgrade)
+  // first sighting: existing log content is skipped (no flood on boot/restart)
   await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 0);
   assert.ok(db.getMultiworld('g').logFeedOffset > 0);
@@ -187,7 +187,7 @@ test('Missing Access on the log channel pauses the feed for that channel (one wa
 test('log feed announces once per channel and never replays the existing log on first sighting', async () => {
   const { config, db } = makeEnv();
   db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [] });
-  writeLog(config, db.getMultiworld('g'), [SEND_A, SEND_B]); // old session content
+  writeLog(config, db.getMultiworld('g'), [SEND_A, SEND_B]); // earlier session content
   const posted = [];
   const state = {};
   await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, state);

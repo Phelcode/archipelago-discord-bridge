@@ -135,9 +135,9 @@ export function extractZipEntry(zipPath, entryName) {
   return null;
 }
 
-// Locate the spoiler for a multiworld, including legacy multiworlds created
-// before mw.spoiler was persisted: look in the output dir first, then extract
-// the *_Spoiler.txt entry from the multidata zip. Returns the path or null.
+// Locate the spoiler for a multiworld: the persisted mw.spoiler path, else the
+// output dir, else the *_Spoiler.txt entry extracted from the multidata zip.
+// Returns the path or null.
 export function findSpoilerFile(config, mw) {
   if (mw.spoiler && fs.existsSync(mw.spoiler)) return mw.spoiler;
   const outDir = path.join(multiworldDir(config, mw), 'output');
@@ -557,7 +557,7 @@ export function parseSpoilerPlaythrough(text) {
 }
 
 // Requirements graph for a multiworld (chains.json, written at generation
-// time). Returns null when absent (e.g. generated before this feature).
+// time). Returns null when the file is absent.
 export function loadChains(config, mw) {
   try {
     return JSON.parse(fs.readFileSync(path.join(multiworldDir(config, mw), 'chains.json'), 'utf8'));
@@ -572,7 +572,7 @@ export function loadChains(config, mw) {
 export async function ensureChainEdges(config, db, mw, key) {
   const chains = loadChains(config, mw);
   if (!chains || chains.edges?.[key]) return chains;
-  // Legacy multiworlds may lack seedNumber; the spoiler header line
+  // Multiworlds without a stored seedNumber fall back to the spoiler header line
   // "Archipelago Version X - Seed: N" carries the true numeric seed (the zip
   // name can be a custom seed_name, so mw.seed is not reliable here).
   let seed = mw.seedNumber ?? null;
@@ -601,13 +601,12 @@ export async function ensureChainEdges(config, db, mw, key) {
 }
 
 // Parsed spoiler for a multiworld, cached as spoiler.json next to the
-// multiworld dir; re-indexed lazily when missing (e.g. generated before this
-// feature existed). Returns { locations, playthrough }.
+// multiworld dir; re-indexed lazily when missing. Returns { locations, playthrough }.
 export function loadSpoilerIndex(config, mw) {
   const indexFile = path.join(multiworldDir(config, mw), 'spoiler.json');
   try {
     const cached = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
-    if (Array.isArray(cached)) return { locations: cached, playthrough: [] }; // old cache shape
+    if (Array.isArray(cached)) return { locations: cached, playthrough: [] }; // array-only cache (locations, no playthrough)
     return cached;
   } catch { /* re-index below */ }
   if (!mw.spoiler || !fs.existsSync(mw.spoiler)) {

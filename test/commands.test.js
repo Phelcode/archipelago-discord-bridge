@@ -1054,7 +1054,7 @@ test('all command/option/choice names and descriptions fit Discord limits', () =
 
 test('/manage is host-only and its form maps each action to the right console command', async () => {
   assert.equal(PERMISSIONS.manage, 'host');
-  assert.ok(!PERMISSIONS.release && !PERMISSIONS.send && !PERMISSIONS.hint, 'old per-action commands are gone');
+  assert.ok(!PERMISSIONS.release && !PERMISSIONS.send && !PERMISSIONS.hint, 'per-action commands are not registered');
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
   ctx.db.setPlayer('222', { slot: 'Bob', game: 'G' });
@@ -1312,7 +1312,7 @@ test('/option is host-only and runs on the server console', async () => {
 
 test('/multiworld routes actions to start/stop/delete and rejects unknown actions', async () => {
   assert.equal(PERMISSIONS.multiworld, 'host');
-  assert.ok(!PERMISSIONS.start && !PERMISSIONS.stop && !PERMISSIONS['delete-multiworld'], 'old lifecycle commands are gone');
+  assert.ok(!PERMISSIONS.start && !PERMISSIONS.stop && !PERMISSIONS['delete-multiworld'], 'standalone lifecycle commands are not registered');
   const byName = Object.fromEntries(COMMAND_DEFINITIONS.map((d) => [d.name, d]));
   const actionOpt = byName.multiworld.options.find((o) => o.name === 'action');
   assert.deepEqual(actionOpt.choices.map((c) => c.value), ['start', 'stop', 'delete']);

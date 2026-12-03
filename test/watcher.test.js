@@ -109,7 +109,7 @@ test('blocked users are not DM\'d for sends already past their last-received cur
   assert.equal(db.getPreference('u1').lastReceivedIndex.g, 2);
 
   // a stale logOffset (nobody was blocked while the log grew) must not replay
-  // old sends either: the per-user cursor gates the DMs
+  // earlier sends: the per-user cursor gates the DMs
   const mw = db.getMultiworld('g');
   mw.logOffset = 0;
   db.setMultiworld('g', mw);

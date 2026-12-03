@@ -177,10 +177,10 @@ test('/setup-multiworld spoilers field validates and stores spoilerAccess', asyn
   assert.equal(ctx3.db.getMultiworld('i').spoilerAccess, 'host');
 });
 
-test('legacy multiworld without mw.spoiler: spoiler is recovered from the output dir and persisted', async () => {
+test('multiworld without mw.spoiler: spoiler is recovered from the output dir and persisted', async () => {
   const ctx = makeCtx();
   const mw = setupMw(ctx, { spoilerAccess: 'public' });
-  mw.spoiler = undefined; // pre-spoilers db entry
+  mw.spoiler = undefined; // db entry without a spoiler path
   ctx.db.setMultiworld('g', mw);
   ctx.db.addHost('user-1');
   const out = await handleCommand('spoiler', { ...ctx, subcommand: 'search', subOptions: { text: 'mixer', multiworld: 'g' } });
