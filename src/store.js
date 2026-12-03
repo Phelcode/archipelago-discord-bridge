@@ -117,6 +117,10 @@ export class Store {
     this.save();
   }
 
+  getHosts() {
+    return [...this.data.hosts];
+  }
+
   getPreference(userId) {
     return this.data.preferences[userId] || {};
   }

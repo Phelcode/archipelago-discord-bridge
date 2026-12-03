@@ -358,10 +358,12 @@ const fileUploadField = (customId, labelText) =>
     .setLabel(labelText)
     .setDescription('Upload the file here')
     .setFileUploadComponent(new FileUploadBuilder().setCustomId(customId).setMinValues(1).setMaxValues(1).setRequired(true));
-const textField = (customId, labelText, { required = true, maxLength = 100, description } = {}) => {
+const textField = (customId, labelText, { required = true, maxLength = 100, description, value } = {}) => {
   const label = new LabelBuilder().setLabel(labelText);
   if (description) label.setDescription(description);
-  return label.setTextInputComponent(new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength));
+  const input = new TextInputBuilder().setCustomId(customId).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(maxLength);
+  if (value) input.setValue(value); // pre-fill with the current value
+  return label.setTextInputComponent(input);
 };
 
 export function registerModal() {
@@ -396,14 +398,20 @@ export function setupGameModal() {
     );
 }
 
-export function appAdminModal() {
+// Pre-filled with current values so editing one field keeps the others.
+// Empty field = leave unchanged; "none" (or "-") = clear the list/value.
+export function appAdminModal(current = {}) {
+  const { config, db } = current;
+  const guilds = config?.discordGuildIds?.length ? config.discordGuildIds.join(', ') : '';
+  const logChannel = config?.logChannelId || '';
+  const hosts = db ? db.getHosts().map((id) => `<@${id}>`).join(', ') : '';
   return new ModalBuilder()
     .setCustomId(MODAL_APP_ADMIN)
     .setTitle('App admin settings')
     .addLabelComponents(
-      textField('guilds', 'Guild IDs (optional)', { required: false }),
-      textField('log_channel', 'Log channel ID (optional)', { required: false }),
-      textField('hosts', 'Hosts (optional)', { required: false }),
+      textField('guilds', 'Guild IDs (empty=keep, none=clear)', { required: false, maxLength: 1000, value: guilds, description: 'Comma-separated guild IDs for instant command registration' }),
+      textField('log_channel', 'Log channel ID', { required: false, maxLength: 100, value: logChannel, description: 'Running-log channel; empty = keep, "none" = clear' }),
+      textField('hosts', 'Hosts (empty=keep, none=clear)', { required: false, maxLength: 1000, value: hosts, description: 'Comma-separated user mentions or IDs' }),
     );
 }
 
@@ -1244,13 +1252,18 @@ const handlers = {
     const notes = [];
     const guildsRaw = String(f.guilds ?? '').trim();
     if (guildsRaw) {
-      const ids = guildsRaw.split(/[\s,]+/).filter(Boolean);
-      if (!ids.length || !ids.every((id) => /^\d+$/.test(id))) {
+      const ids = guildsRaw === 'none' || guildsRaw === '-'
+        ? []
+        : guildsRaw.split(/[\s,]+/).filter(Boolean);
+      if (!ids.length && guildsRaw !== 'none' && guildsRaw !== '-') {
+        throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
+      }
+      if (!ids.every((id) => /^\d+$/.test(id))) {
         throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
       }
       ctx.db.setSettings({ guildIds: ids });
       ctx.config.discordGuildIds = ids;
-      notes.push(`command guilds set to ${ids.join(', ')}`);
+      notes.push(ids.length ? `command guilds set to ${ids.join(', ')}` : 'command guilds cleared (global only)');
       if (ctx.client) {
         try {
           await registerCommandsNow(ctx.client, ctx.config, { guildIds: ids, definitions: COMMAND_DEFINITIONS });
@@ -1262,24 +1275,32 @@ const handlers = {
     }
     const logRaw = String(f.log_channel ?? '').trim();
     if (logRaw) {
-      if (!/^\d+$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number).');
-      ctx.db.setSettings({ logChannelId: logRaw });
-      ctx.config.logChannelId = logRaw;
-      notes.push(`running-log channel set to <#${logRaw}>`);
+      if (logRaw === 'none' || logRaw === '-') {
+        ctx.db.setSettings({ logChannelId: null });
+        ctx.config.logChannelId = null;
+        notes.push('running-log channel cleared');
+      } else {
+        if (!/^\d+$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number), or "none" to clear.');
+        ctx.db.setSettings({ logChannelId: logRaw });
+        ctx.config.logChannelId = logRaw;
+        notes.push(`running-log channel set to <#${logRaw}>`);
+      }
     }
     const hostsRaw = String(f.hosts ?? '').trim();
     if (hostsRaw) {
-      const ids = [];
-      for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
-        const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
-        if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
-        if (!ids.includes(m[1])) ids.push(m[1]);
+      let ids = [];
+      if (hostsRaw !== 'none' && hostsRaw !== '-') {
+        for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
+          const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
+          if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
+          if (!ids.includes(m[1])) ids.push(m[1]);
+        }
       }
       ctx.db.setHosts(ids);
       notes.push(`hosts set to ${ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`);
     }
     const lines = [
-      '**App admin settings** (empty fields = unchanged)',
+      '**App admin settings** (empty fields = unchanged, "none" = clear)',
       `Owner: <@${ctx.config.discordOwnerId}>`,
       `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only; set via this form)'}`,
       `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via this form)'}`,
