@@ -32,7 +32,7 @@ test('loads defaults (no public key or gateway env vars needed)', () => {
   assert.equal(config.logChannelId, null);
 });
 
-test('env overrides are applied', () => {
+test('env overrides are applied; guild IDs / log channel are never env-configured', () => {
   const config = loadConfig({
     ...base,
     DISCORD_GUILD_ID: 'g1, g2 ',
@@ -43,13 +43,13 @@ test('env overrides are applied', () => {
     MAX_ATTACHMENT_MB: '5',
     DISCORD_LOG_CHANNEL_ID: '123456789',
   });
-  assert.deepEqual(config.discordGuildIds, ['g1', 'g2']);
+  assert.deepEqual(config.discordGuildIds, []); // set via /app-admin (db settings), not env
+  assert.equal(config.logChannelId, null);
   assert.equal(config.port, 4000);
   assert.equal(config.basePort, 39000);
   assert.equal(config.hintsEnabled, false);
   assert.equal(config.publicHost, 'ap.example.com');
   assert.equal(config.maxAttachmentBytes, 5 * 1024 * 1024);
-  assert.equal(config.logChannelId, '123456789');
 });
 
 test('apVersion is detected from the AP checkout Utils.py, AP_VERSION env wins, fallback 0.6.9', () => {

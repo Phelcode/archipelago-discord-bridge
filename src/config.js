@@ -25,13 +25,13 @@ export function loadConfig(env = process.env) {
     discordToken: env.DISCORD_TOKEN,
     discordApplicationId: env.DISCORD_APPLICATION_ID,
     discordOwnerId: env.DISCORD_OWNER_ID,
-    // Comma-separated guild IDs where commands are additionally registered as
-    // guild commands (instant updates there). Does not restrict where the app
-    // answers — DMs and other guilds work regardless.
-    discordGuildIds: (env.DISCORD_GUILD_ID || '').split(',').map((s) => s.trim()).filter(Boolean),
-    // Optional dedicated channel where a running log of item sends from every
-    // running multiworld is posted (null = disabled).
-    logChannelId: env.DISCORD_LOG_CHANNEL_ID || null,
+    // Guild IDs for instant guild-command registration and the running-log
+    // channel are NOT env-configured: they live in the db (settings, via
+    // /app-admin) and override these defaults at boot. They must never be in
+    // .env. Does not restrict where the app answers — DMs and other guilds
+    // work regardless.
+    discordGuildIds: [],
+    logChannelId: null,
     port: Number(env.PORT || 3000),
     dataDir: path.resolve(env.DATA_DIR || './data'),
     apDir,

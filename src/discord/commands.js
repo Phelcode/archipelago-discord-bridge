@@ -1281,8 +1281,8 @@ const handlers = {
     const lines = [
       '**App admin settings** (empty fields = unchanged)',
       `Owner: <@${ctx.config.discordOwnerId}>`,
-      `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only)'}${ctx.config.discordGuildIds.length ? '' : ' — set via DISCORD_GUILD_ID env or this form'}`,
-      `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via DISCORD_LOG_CHANNEL_ID env or this form)'}`,
+      `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only; set via this form)'}`,
+      `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via this form)'}`,
       `Hosts: ${ctx.db.data.hosts.length ? ctx.db.data.hosts.map((id) => `<@${id}>`).join(', ') : '(none)'}`,
       ...(notes.length ? ['', `✅ ${notes.join('; ')}.`] : []),
     ];
