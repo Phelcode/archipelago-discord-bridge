@@ -7,11 +7,13 @@ import { roleOf, canHost, isOwner } from './permissions.js';
 import { userIdsOf } from '../store.js';
 import * as ap from '../ap/manager.js';
 import { searchEntries } from '../search.js';
+import { chainKey, chainSize, pickFewestChecks, expandChain, renderChainLines, fenceChainBlocks } from '../chains.js';
 
 export class UserError extends Error {}
 
 const STRING = 3;
 const INTEGER = 4;
+const BOOLEAN = 5;
 const USER = 6;
 
 const multiworldOption = (required) => ({
@@ -125,6 +127,8 @@ export const COMMAND_DEFINITIONS = [
         name: 'search', description: 'Search the spoiler', type: 1,
         options: [
           { name: 'text', description: 'Item or location name to search for', type: STRING, required: true },
+          { name: 'map', description: 'Also show the full requirement chain for the match that needs the fewest checks', type: BOOLEAN, required: false },
+          { name: 'depth', description: 'With map:true, limit the chain to this many requirement hops (default: full chain)', type: INTEGER, required: false },
           multiworldOption(false),
         ],
       },
@@ -443,7 +447,7 @@ export const COMMAND_SUMMARIES = {
   status: 'Multiworlds and server status (active by default; scope: finished|all)',
   stats: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
   hints: 'Your hints (if hints are enabled)',
-  spoiler: 'Search the spoiler for unfound matches, ranked (host-only unless the multiworld allows public spoilers)',
+  spoiler: 'Search the spoiler for unfound matches, ranked; map:true adds the full requirement chain (fewest-checks match), depth:N limits hops (host-only unless public spoilers)',
   received: 'Items sent to you (what/who/when) — new since last check by default, scope: all for the full list',
   'app-admin': '[owner, app DM only] App settings form: command guilds, log channel, host roles',
 };
@@ -1193,7 +1197,7 @@ const handlers = {
     if (mw.spoilerAccess !== 'public' && !canHost(ctx.db, ctx.config, ctx.userId)) {
       throw new UserError(`Spoiler search is host-only for **${mw.name}** — set spoilers: public in /setup-multiworld to allow everyone.`);
     }
-    const entries = ctx.ap.loadSpoilerIndex(ctx.config, mw);
+    const entries = ctx.ap.loadSpoilerIndex(ctx.config, mw).locations;
     // found = locations already sent out, per the server log (same source as /received)
     const found = new Set();
     if (mw.status === 'running') {
@@ -1211,6 +1215,27 @@ const handlers = {
     }
     if (unfound.length > shown.length) lines.push(`… +${unfound.length - shown.length} more — refine the search text.`);
     if (!unfound.length) lines.push('(none unfound — try a broader search text)');
+
+    if (ctx.subOptions.map && unfound.length) {
+      // fewest checks: among the unfound matches, map the one whose requirement
+      // chain is smallest (edges are a minimal witness per location).
+      let chains = ctx.ap.loadChains(ctx.config, mw);
+      const target = pickFewestChecks(chains, unfound) || unfound[0];
+      const key = chainKey(target);
+      chains = await ctx.ap.ensureChainEdges(ctx.config, ctx.db, mw, key);
+      const depthOpt = ctx.subOptions.depth;
+      const depth = Number.isInteger(depthOpt) && depthOpt >= 0 ? depthOpt : Infinity;
+      const nodes = chains?.edges ? expandChain(chains, key, { depth }) : [];
+      const total = chains?.edges ? chainSize(chains, key) : 0;
+      const unfoundInChain = nodes.filter((n) => !n.repeated && !found.has(n.location)).length;
+      lines.push('');
+      lines.push(`**Chain for \`${target.location}\`${target.finder ? ` (${target.finder}'s world)` : ''}** — ${total} checks total, ${unfoundInChain} still unfound${depth !== Infinity ? `, depth ≤ ${depth}` : ''} (fewest-checks match of ${unfound.length}):`);
+      if (nodes.length) {
+        lines.push(fenceChainBlocks(renderChainLines(target, nodes, found)));
+      } else {
+        lines.push('(no chain data for this match — it may be a filler/non-progression location)');
+      }
+    }
     return lines.join('\n');
   },
 

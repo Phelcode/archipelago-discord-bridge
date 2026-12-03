@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Store } from '../src/store.js';
 import { handleCommand, PERMISSIONS, COMMAND_DEFINITIONS } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
-import { parseSpoilerText, loadSpoilerIndex, multiworldDir } from '../src/ap/manager.js';
+import { parseSpoilerLocations, loadSpoilerIndex, multiworldDir } from '../src/ap/manager.js';
 import { tokenize, tokenScore, searchEntries } from '../src/search.js';
 
 const SPOILER = [
@@ -34,16 +34,16 @@ const SPOILER = [
   '}',
 ].join('\n');
 
-test('parseSpoilerText reads the Locations section (multiplayer and single-player forms)', () => {
-  const entries = parseSpoilerText(SPOILER);
+test('parseSpoilerLocations reads the Locations section (multiplayer and single-player forms)', () => {
+  const entries = parseSpoilerLocations(SPOILER);
   assert.equal(entries.length, 7);
   assert.deepEqual(entries[0], { location: 'Hyland Point|Stash at fountain', finder: 'Alice', item: 'M1911 Mag Unlock', receiver: 'Alice' });
   assert.deepEqual(entries[6], { location: 'Hyland Point|Gun store', finder: 'Alice', item: 'Bundle: Blue Power Slug', receiver: 'Bob' });
   // single-player form: "loc: item"
-  const single = parseSpoilerText('Locations:\n\nSome Place: Progressive Sword\n\n\nPlaythrough:\n');
+  const single = parseSpoilerLocations('Locations:\n\nSome Place: Progressive Sword\n\n\nPlaythrough:\n');
   assert.deepEqual(single, [{ location: 'Some Place', finder: null, item: 'Progressive Sword', receiver: null }]);
   // no Locations section -> empty
-  assert.deepEqual(parseSpoilerText('nothing here\n'), []);
+  assert.deepEqual(parseSpoilerLocations('nothing here\n'), []);
 });
 
 test('token matching: equal, common prefix >=3, substring >=3', () => {
@@ -56,7 +56,7 @@ test('token matching: equal, common prefix >=3, substring >=3', () => {
 });
 
 test('searchEntries requires all query tokens and ranks by similarity (1911 returns all M1911 items+unlocks)', () => {
-  const entries = parseSpoilerText(SPOILER);
+  const entries = parseSpoilerLocations(SPOILER);
   const r1 = searchEntries(entries, '1911');
   assert.equal(r1.length, 4);
   assert.ok(r1.every((e) => e.item.includes('1911')));
@@ -153,12 +153,13 @@ test('loadSpoilerIndex parses and caches spoiler.json', () => {
   fs.mkdirSync(dir, { recursive: true });
   mw.spoiler = path.join(dir, 's.txt');
   fs.writeFileSync(mw.spoiler, SPOILER);
-  const entries = loadSpoilerIndex(config, mw);
-  assert.equal(entries.length, 7);
+  const index = loadSpoilerIndex(config, mw);
+  assert.equal(index.locations.length, 7);
+  assert.ok(Array.isArray(index.playthrough));
   assert.ok(fs.existsSync(path.join(dir, 'spoiler.json')));
   // second call reads the cache
   fs.writeFileSync(mw.spoiler, 'Locations:\n\nOther: Thing\n');
-  assert.equal(loadSpoilerIndex(config, mw).length, 7);
+  assert.equal(loadSpoilerIndex(config, mw).locations.length, 7);
 });
 
 test('/setup-multiworld spoilers field validates and stores spoilerAccess', async () => {

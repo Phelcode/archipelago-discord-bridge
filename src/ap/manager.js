@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { userIdsOf } from '../store.js';
@@ -214,14 +215,17 @@ export async function generateMultiworld(config, db, mw, seed) {
   }
   const outputDir = path.join(multiworldDir(config, mw), 'output');
   const seedNumber = resolveSeed(seed);
+  // scripts/ap_chains.py runs the same generation as Generate.py and also
+  // writes chains.json (the requirements graph for /spoiler ... map:true).
   const args = [
-    path.join(config.apDir, 'Generate.py'),
+    path.join(appRoot, 'scripts', 'ap_chains.py'),
     '--player_files_path', path.join(multiworldDir(config, mw), 'Players'),
     '--outputpath', outputDir,
+    '--chains_out', path.join(multiworldDir(config, mw), 'chains.json'),
     '--log_level', 'warning',
     '--seed', String(seedNumber),
   ];
-  const { stdout } = await runProcess(config, args, { env: apEnv(config, mw), game: mw });
+  const { stdout } = await runProcess(config, args, { env: apEnv(config, mw), game: mw, timeoutMs: 30 * 60 * 1000 });
   const files = fs.readdirSync(outputDir).filter((f) => f.endsWith('.zip'));
   if (files.length === 0) throw new Error(`Generation produced no .zip output.\n${stdout.slice(-2000)}`);
   files.sort();
@@ -435,11 +439,21 @@ export function parseConnectionEvents(logFile) {
   }
 }
 
-// AP spoiler "Locations:" section lines are "<location> (<finder>): <item> (<receiver>)"
-// with multiple players, or "<location>: <item>" with one player. Item names can
+// AP spoiler entry lines are "<location> (<finder>): <item> (<receiver>)" with
+// multiple players, or "<location>: <item>" with one player. Item names can
 // themselves contain ": " (e.g. "Bundle: X"), so the player suffixes are the
 // reliable anchors.
-export function parseSpoilerText(text) {
+function parseSpoilerEntryLine(line) {
+  let m = line.match(/^\s*(.*?) \(([^)]+)\): (.*?) \(([^)]+)\)\s*$/); // loc (finder): item (receiver)
+  if (m) return { location: m[1], finder: m[2], item: m[3], receiver: m[4] };
+  m = line.match(/^\s*(.*?): (.*?) \(([^)]+)\)\s*$/); // loc: item (receiver)
+  if (m) return { location: m[1], finder: null, item: m[2], receiver: m[3] };
+  m = line.match(/^\s*(.*?): (.*?)\s*$/); // loc: item (single player)
+  if (m && m[1] && m[2]) return { location: m[1], finder: null, item: m[2], receiver: null };
+  return null;
+}
+
+export function parseSpoilerLocations(text) {
   const lines = String(text).split('\n');
   const start = lines.findIndex((l) => l.trim() === 'Locations:');
   const entries = [];
@@ -451,39 +465,92 @@ export function parseSpoilerText(text) {
         continue;
       }
       if (/^[A-Za-z][A-Za-z ]*:$/.test(line.trim())) break; // next section header, e.g. "Playthrough:"
-      let m = line.match(/^\s*(.*?) \(([^)]+)\): (.*?) \(([^)]+)\)\s*$/); // loc (finder): item (receiver)
-      if (m) {
-        entries.push({ location: m[1], finder: m[2], item: m[3], receiver: m[4] });
-        continue;
-      }
-      m = line.match(/^\s*(.*?): (.*?) \(([^)]+)\)\s*$/); // loc: item (receiver)
-      if (m) {
-        entries.push({ location: m[1], finder: null, item: m[2], receiver: m[3] });
-        continue;
-      }
-      m = line.match(/^\s*(.*?): (.*?)\s*$/); // loc: item (single player)
-      if (m) entries.push({ location: m[1], finder: null, item: m[2], receiver: null });
+      const e = parseSpoilerEntryLine(line);
+      if (e) entries.push(e);
     }
   }
   return entries;
 }
 
-// Parsed spoiler entries for a multiworld, cached as spoiler.json next to the
+// The Playthrough section is "Sphere N: { <entry lines> }" — sphere N holds the
+// locations reachable once all earlier spheres' items are collected, so the
+// spheres are the recursive "what unlocks what" map.
+export function parseSpoilerPlaythrough(text) {
+  const lines = String(text).split('\n');
+  const start = lines.findIndex((l) => l.trim() === 'Playthrough:');
+  const spheres = [];
+  if (start >= 0) {
+    let current = null;
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i];
+      const head = line.match(/^(\d+): \{\s*$/);
+      if (head) {
+        current = { sphere: Number(head[1]), entries: [] };
+        spheres.push(current);
+        continue;
+      }
+      if (current && line.trim() === '}') { current = null; continue; }
+      if (current) {
+        const e = parseSpoilerEntryLine(line);
+        if (e) current.entries.push(e);
+      }
+    }
+  }
+  return spheres;
+}
+
+// Requirements graph for a multiworld (chains.json, written at generation
+// time). Returns null when absent (e.g. generated before this feature).
+export function loadChains(config, mw) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(multiworldDir(config, mw), 'chains.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// Make sure the edges for one chain key exist. Huge seeds are generated in
+// lazy mode (spheres only); the first map query for an uncovered target pays
+// one regeneration in a Python subprocess, merged into chains.json.
+export async function ensureChainEdges(config, db, mw, key) {
+  const chains = loadChains(config, mw);
+  if (!chains || chains.edges?.[key]) return chains;
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-chains-'));
+  try {
+    await runProcess(config, [
+      path.join(appRoot, 'scripts', 'ap_chains.py'),
+      '--player_files_path', path.join(multiworldDir(config, mw), 'Players'),
+      '--outputpath', tmpOut,
+      '--chains_out', path.join(multiworldDir(config, mw), 'chains.json'),
+      '--seed', String(mw.seedNumber),
+      '--target', key,
+      '--log_level', 'warning',
+    ], { env: apEnv(config, mw), multiworld: mw, timeoutMs: 30 * 60 * 1000 });
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
+  return loadChains(config, mw);
+}
+
+// Parsed spoiler for a multiworld, cached as spoiler.json next to the
 // multiworld dir; re-indexed lazily when missing (e.g. generated before this
-// feature existed).
+// feature existed). Returns { locations, playthrough }.
 export function loadSpoilerIndex(config, mw) {
   const indexFile = path.join(multiworldDir(config, mw), 'spoiler.json');
   try {
-    return JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+    const cached = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+    if (Array.isArray(cached)) return { locations: cached, playthrough: [] }; // old cache shape
+    return cached;
   } catch { /* re-index below */ }
   if (!mw.spoiler || !fs.existsSync(mw.spoiler)) {
     throw new Error(`No spoiler for multiworld "${mw.name}" — generate it first (/multiworld action: start).`);
   }
-  const entries = parseSpoilerText(fs.readFileSync(mw.spoiler, 'utf8'));
+  const text = fs.readFileSync(mw.spoiler, 'utf8');
+  const index = { locations: parseSpoilerLocations(text), playthrough: parseSpoilerPlaythrough(text) };
   try {
-    fs.writeFileSync(indexFile, JSON.stringify(entries));
+    fs.writeFileSync(indexFile, JSON.stringify(index));
   } catch { /* best effort */ }
-  return entries;
+  return index;
 }
 
 export async function probe(config, mw, mode, slot, timeoutMs, knownSlots, onlySlots) {
