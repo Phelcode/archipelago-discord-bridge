@@ -102,6 +102,63 @@ export async function ensureApRequirements(config, reqPath = apRequirementsPath(
 // AP's "<zipbase>_P<n>_<name>.<ext>" entry naming (falling back to the plain
 // basename). Pure JS (zlib) so no extra dependency is needed; handles stored
 // (0) and deflated (8) entries.
+// Read one entry from a zip archive (central directory + local header).
+// Returns the inflated Buffer, or null when the entry is absent.
+export function extractZipEntry(zipPath, entryName) {
+  const buf = fs.readFileSync(zipPath);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65536); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error(`${zipPath} is not a zip archive`);
+  const count = buf.readUInt16LE(eocd + 10);
+  let off = buf.readUInt32LE(eocd + 16);
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(off) !== 0x02014b50) throw new Error('corrupt zip central directory');
+    const method = buf.readUInt16LE(off + 10);
+    const compSize = buf.readUInt32LE(off + 20);
+    const nameLen = buf.readUInt16LE(off + 28);
+    const extraLen = buf.readUInt16LE(off + 30);
+    const commentLen = buf.readUInt16LE(off + 32);
+    const localOff = buf.readUInt32LE(off + 42);
+    const name = buf.toString('utf8', off + 46, off + 46 + nameLen);
+    off += 46 + nameLen + extraLen + commentLen;
+    if (name !== entryName) continue;
+    const lNameLen = buf.readUInt16LE(localOff + 26);
+    const lExtraLen = buf.readUInt16LE(localOff + 28);
+    const dataOff = localOff + 30 + lNameLen + lExtraLen;
+    const raw = buf.subarray(dataOff, dataOff + compSize);
+    if (method === 0) return Buffer.from(raw);
+    if (method === 8) return zlib.inflateRawSync(raw);
+    return null;
+  }
+  return null;
+}
+
+// Locate the spoiler for a multiworld, including legacy multiworlds created
+// before mw.spoiler was persisted: look in the output dir first, then extract
+// the *_Spoiler.txt entry from the multidata zip. Returns the path or null.
+export function findSpoilerFile(config, mw) {
+  if (mw.spoiler && fs.existsSync(mw.spoiler)) return mw.spoiler;
+  const outDir = path.join(multiworldDir(config, mw), 'output');
+  try {
+    const files = fs.readdirSync(outDir);
+    const zipBase = mw.multidata ? path.basename(mw.multidata).replace(/\.zip$/i, '') : null;
+    const spoilers = files.filter((f) => /_Spoiler\.txt$/i.test(f));
+    const pick = spoilers.find((f) => zipBase && f.startsWith(zipBase)) || spoilers.sort().pop();
+    if (pick) return path.join(outDir, pick);
+    if (zipBase && mw.multidata && fs.existsSync(mw.multidata)) {
+      const data = extractZipEntry(mw.multidata, `${zipBase}_Spoiler.txt`);
+      if (data) {
+        const dest = path.join(outDir, `${zipBase}_Spoiler.txt`);
+        fs.writeFileSync(dest, data);
+        return dest;
+      }
+    }
+  } catch { /* fall through */ }
+  return null;
+}
+
 export function extractPlayerFiles(zipPath, outDir) {
   const buf = fs.readFileSync(zipPath);
   let eocd = -1;
@@ -515,6 +572,17 @@ export function loadChains(config, mw) {
 export async function ensureChainEdges(config, db, mw, key) {
   const chains = loadChains(config, mw);
   if (!chains || chains.edges?.[key]) return chains;
+  // Legacy multiworlds may lack seedNumber; the spoiler header line
+  // "Archipelago Version X - Seed: N" carries the true numeric seed (the zip
+  // name can be a custom seed_name, so mw.seed is not reliable here).
+  let seed = mw.seedNumber ?? null;
+  if (seed == null && mw.spoiler && fs.existsSync(mw.spoiler)) {
+    const m = fs.readFileSync(mw.spoiler, 'utf8').match(/Seed:\s*(\d+)/);
+    if (m) seed = Number(m[1]);
+  }
+  if (seed == null || !Number.isFinite(seed)) {
+    throw new Error(`Cannot rebuild the requirements graph for "${mw.name}": no seed stored.`);
+  }
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-chains-'));
   try {
     await runProcess(config, [
@@ -522,7 +590,7 @@ export async function ensureChainEdges(config, db, mw, key) {
       '--player_files_path', path.join(multiworldDir(config, mw), 'Players'),
       '--outputpath', tmpOut,
       '--chains_out', path.join(multiworldDir(config, mw), 'chains.json'),
-      '--seed', String(mw.seedNumber),
+      '--seed', String(seed),
       '--target', key,
       '--log_level', 'warning',
     ], { env: apEnv(config, mw), multiworld: mw, timeoutMs: 30 * 60 * 1000 });

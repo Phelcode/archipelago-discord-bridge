@@ -7,6 +7,7 @@ import { Store } from '../src/store.js';
 import { handleCommand, PERMISSIONS, COMMAND_DEFINITIONS } from '../src/discord/commands.js';
 import * as realAp from '../src/ap/manager.js';
 import { parseSpoilerLocations, loadSpoilerIndex, multiworldDir } from '../src/ap/manager.js';
+// realAp already imported as * as realAp
 import { tokenize, tokenScore, searchEntries } from '../src/search.js';
 
 const SPOILER = [
@@ -174,4 +175,35 @@ test('/setup-multiworld spoilers field validates and stores spoilerAccess', asyn
   ctx3.modal = { fields: { name: 'i' }, files: {} };
   await handleCommand('setup-multiworld', ctx3);
   assert.equal(ctx3.db.getMultiworld('i').spoilerAccess, 'host');
+});
+
+test('legacy multiworld without mw.spoiler: spoiler is recovered from the output dir and persisted', async () => {
+  const ctx = makeCtx();
+  const mw = setupMw(ctx, { spoilerAccess: 'public' });
+  mw.spoiler = undefined; // pre-spoilers db entry
+  ctx.db.setMultiworld('g', mw);
+  ctx.db.addHost('user-1');
+  const out = await handleCommand('spoiler', { ...ctx, subcommand: 'search', subOptions: { text: 'mixer', multiworld: 'g' } });
+  assert.match(out, /2 unfound matches/);
+  assert.ok(ctx.db.getMultiworld('g').spoiler.endsWith('AP_1_Spoiler.txt'));
+});
+
+test('findSpoilerFile extracts the spoiler from the multidata zip when no txt exists on disk', async () => {
+  const { buildZip } = await import('./zip.js');
+  const ctx = makeCtx();
+  const mw = setupMw(ctx, { spoilerAccess: 'public' });
+  const dir = multiworldDir(ctx.config, mw);
+  const zipPath = path.join(dir, 'output', 'AP_9.zip');
+  fs.writeFileSync(zipPath, buildZip([{ name: 'AP_9_Spoiler.txt', data: Buffer.from(SPOILER), deflate: true }]));
+  fs.rmSync(mw.spoiler);
+  mw.spoiler = undefined;
+  mw.multidata = zipPath;
+  ctx.db.setMultiworld('g', mw);
+  const found = realAp.findSpoilerFile(ctx.config, mw);
+  assert.ok(found && found.endsWith('AP_9_Spoiler.txt'));
+  assert.match(fs.readFileSync(found, 'utf8'), /Locations:/);
+  // and the command works end to end
+  ctx.db.addHost('user-1');
+  const out = await handleCommand('spoiler', { ...ctx, subcommand: 'search', subOptions: { text: 'mixer', multiworld: 'g' } });
+  assert.match(out, /Mixing Station/);
 });
