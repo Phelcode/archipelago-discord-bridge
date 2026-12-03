@@ -94,7 +94,7 @@ async function main() {
   startWatcher(config, db, ap, (userId, text) => client.users.send(userId, text), config.watchIntervalMs);
   console.log(`[watch] polling running games every ${config.watchIntervalMs}ms for blocked-player item DMs`);
   // The log feed timer always runs; pollLogFeed no-ops until a log channel is
-  // configured (env DISCORD_LOG_CHANNEL_ID or /app-admin), so changing it via
+  // configured (/app-admin, persisted in the db), so changing it via
   // /app-admin takes effect without a restart.
   const postToLogChannel = async (text) => {
     const channel = await client.channels.fetch(config.logChannelId);

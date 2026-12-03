@@ -83,7 +83,7 @@ test('chunkContent splits long messages on newlines under the limit', () => {
   assert.deepEqual(chunkContent('short'), ['short']);
 });
 
-test('DM interactions (no guild) are accepted even when DISCORD_GUILD_ID is configured', async () => {
+test('DM interactions (no guild) are accepted even when command guilds are configured', async () => {
   const { dispatch } = setup({ config: { discordGuildIds: ['guild-1'] } });
   const { interaction, calls } = chat('commands', { guildId: null });
   await dispatch(interaction);

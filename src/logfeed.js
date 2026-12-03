@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Running log feed: with DISCORD_LOG_CHANNEL_ID set, every new item send
+// Running log feed: with a log channel configured (/app-admin, persisted in
+// the db), every new item send
 // ("check") from each running multiworld's MultiServer log is posted to that
 // dedicated Discord channel, batched per poll — a running log the group can
 // scroll back through to see progress since their last session. Only item
