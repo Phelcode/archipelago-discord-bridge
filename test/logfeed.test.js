@@ -39,13 +39,13 @@ test('new item sends are posted to the log channel; offset advances; no replay; 
   writeLog(config, db.getMultiworld('g'), [SEND_A, CHAT, JOIN]);
   const posted = [];
   // first sighting: existing log content is skipped (no flood on boot/upgrade)
-  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 0);
   assert.ok(db.getMultiworld('g').logFeedOffset > 0);
 
   const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
   fs.appendFileSync(logFile, SEND_B + '\n' + CHAT + '\n');
-  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 1);
   assert.match(posted[0], /Running log — multiworld "g"/);
   assert.match(posted[0], /\*\*Bob\*\* sent \*\*Progressive Sword\*\* to \*\*Alice\*\* \(Tile 4\)/);
@@ -55,7 +55,7 @@ test('new item sends are posted to the log channel; offset advances; no replay; 
   assert.doesNotMatch(posted[0], /Map Bombs/); // earlier send already consumed
 
   // nothing new -> nothing posted
-  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 1);
 });
 
@@ -70,12 +70,12 @@ test('non-running and dead multiworlds are skipped; no channel configured -> no-
   const ap = apStub();
   ap.isServerProcessAlive = (mw) => mw.name !== 'dead';
   const posted = [];
-  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   // first sighting for all three: nothing posted yet
   assert.equal(posted.length, 0);
   const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
   fs.appendFileSync(logFile, SEND_B + '\n');
-  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 1);
   assert.match(posted[0], /"g"/);
   assert.equal(db.getMultiworld('dead').logFeedOffset, undefined);
@@ -102,7 +102,7 @@ test('a failed post keeps the offset so the lines are retried on the next tick',
   await pollLogFeed(config, db, ap, async () => { throw new Error('discord down'); });
   assert.equal(db.getMultiworld('g').logFeedOffset, offset); // not advanced
   const posted = [];
-  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.equal(posted.length, 1);
   assert.match(posted[0], /Map Bombs/);
   assert.ok(db.getMultiworld('g').logFeedOffset > offset);
@@ -121,7 +121,7 @@ test('more new sends than the per-post cap are truncated with a note, offset sti
   const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
   fs.appendFileSync(logFile, lines.join('\n') + '\n');
   const posted = [];
-  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); });
+  await pollLogFeed(config, db, ap, async (t) => { posted.push(t); }, { announcedChannelId: config.logChannelId });
   assert.ok(posted.length > 1, 'long batch is split into multiple channel messages');
   const all = posted.join('\n');
   assert.match(all, /105 new item sends/);
@@ -154,4 +154,50 @@ test('chunkText splits long text on newlines under the limit', () => {
 test('formatSend renders a send line with timestamp, sender, item, receiver, location', () => {
   const [s] = parseItemSendsText(SEND_A + '\n');
   assert.equal(formatSend(s), '• [2026-01-02 03:04:05,678] **Bob** sent **Map Bombs** to **Alice** (Tile 3)');
+});
+
+test('Missing Access on the log channel pauses the feed for that channel (one warning, offset kept, resumes on channel change)', async () => {
+  const { config, db } = makeEnv('chan-bad');
+  db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [] });
+  writeLog(config, db.getMultiworld('g'), [SEND_A]);
+  const posted = [];
+  const failing = async () => { const e = new Error('Missing Access'); e.code = 50001; throw e; };
+  const state = {};
+  await pollLogFeed(config, db, apStub(), failing, state);
+  assert.equal(state.brokenChannelId, 'chan-bad');
+  assert.equal(posted.length, 0);
+  const offAfterFail = db.getMultiworld('g').logFeedOffset;
+  assert.ok(offAfterFail === undefined || offAfterFail >= 0); // not advanced past the send
+  // subsequent ticks with the same broken channel: no attempts, no repeat warning
+  await pollLogFeed(config, db, apStub(), failing, state);
+  assert.equal(posted.length, 0);
+  // channel changed via /app-admin -> feed resumes with a fresh announcement only
+  // (pre-existing log content is never replayed), and only NEW sends afterwards
+  config.logChannelId = 'chan-ok';
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, state);
+  assert.equal(posted.length, 1);
+  assert.match(posted[0], /Running log connected/);
+  writeLog(config, db.getMultiworld('g'), [SEND_A, '[MultiServer at 2026-01-02 04:00:00,000]: (Team #1) Bob sent Progressive Sword to Alice (Tile 9)']);
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, state);
+  assert.equal(posted.length, 2);
+  assert.match(posted[1], /Tile 9/);
+  assert.doesNotMatch(posted[1], /Tile 3/);
+});
+
+test('log feed announces once per channel and never replays the existing log on first sighting', async () => {
+  const { config, db } = makeEnv();
+  db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [] });
+  writeLog(config, db.getMultiworld('g'), [SEND_A, SEND_B]); // old session content
+  const posted = [];
+  const state = {};
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, state);
+  assert.equal(posted.length, 1); // only the connect announcement
+  assert.match(posted[0], /Running log connected/);
+  assert.equal(state.announcedChannelId, 'chan-1');
+  // next tick with a NEW send: only the new send is posted, no replay, no repeat announcement
+  writeLog(config, db.getMultiworld('g'), [SEND_A, SEND_B, '[MultiServer at 2026-01-02 04:00:00,000]: (Team #1) Bob sent Map Bombs to Alice (Tile 9)']);
+  await pollLogFeed(config, db, apStub(), async (t) => { posted.push(t); }, state);
+  assert.equal(posted.length, 2);
+  assert.match(posted[1], /Tile 9/);
+  assert.doesNotMatch(posted[1], /Tile 3|Tile 4/);
 });

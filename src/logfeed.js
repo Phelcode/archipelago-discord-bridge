@@ -29,8 +29,31 @@ export function chunkText(text, max = 1900) {
   return chunks;
 }
 
-export async function pollLogFeed(config, db, apImpl, post) {
+export async function pollLogFeed(config, db, apImpl, post, state = {}) {
   if (!config.logChannelId) return;
+  // A channel the bot cannot access (Missing Access, 50001) is retried once
+  // per change, not per tick: pause the feed for it until the channel is
+  // changed via /app-admin. Offsets are kept, so no lines are lost.
+  if (state.brokenChannelId === config.logChannelId) return;
+  // Announce once per channel (at boot and whenever /app-admin changes it):
+  // a single "connected" line, never a replay of the existing log.
+  if (state.announcedChannelId !== config.logChannelId) {
+    try {
+      await post(`📜 Running log connected — new item sends from running multiworlds will be posted to <#${config.logChannelId}>.`);
+      state.announcedChannelId = config.logChannelId;
+    } catch (err) {
+      if (err?.code === 50001 || /Missing Access/i.test(String(err?.message))) {
+        state.brokenChannelId = config.logChannelId;
+        console.error(`[logfeed] cannot post to log channel ${config.logChannelId}: Missing Access. ` +
+          'The bot must be installed in the channel\'s guild and have View Channel + Send Messages there ' +
+          '(if the app is only added to your user account, guild channels are invisible to it). ' +
+          'Feed paused for this channel until it is changed via /app-admin; pending lines are kept (offset not advanced).');
+      } else {
+        console.error(`[logfeed] could not post the connect announcement to the log channel: ${err.message}`);
+      }
+      return;
+    }
+  }
   for (const mw of db.listMultiworlds()) {
     if (mw.status !== 'running' || !apImpl.isServerProcessAlive(mw)) continue;
     const logFile = path.join(apImpl.multiworldDir(config, mw), 'server.log');
@@ -65,6 +88,14 @@ export async function pollLogFeed(config, db, apImpl, post) {
       try {
         for (const chunk of chunkText(`${header}\n${body}`)) await post(chunk);
       } catch (err) {
+        if (err?.code === 50001 || /Missing Access/i.test(String(err?.message))) {
+          state.brokenChannelId = config.logChannelId;
+          console.error(`[logfeed] cannot post to log channel ${config.logChannelId}: Missing Access. ` +
+            'The bot must be installed in the channel\'s guild and have View Channel + Send Messages there ' +
+            '(if the app is only added to your user account, guild channels are invisible to it). ' +
+            'Feed paused for this channel until it is changed via /app-admin; pending lines are kept (offset not advanced).');
+          return;
+        }
         console.error(`[logfeed] could not post to the log channel for "${mw.name}": ${err.message}`);
         continue; // keep the offset: these lines are retried on the next tick
       }
@@ -76,9 +107,11 @@ export async function pollLogFeed(config, db, apImpl, post) {
 
 export function startLogFeed(config, db, apImpl, post, intervalMs = config.watchIntervalMs || 30000) {
   // The timer always runs; pollLogFeed no-ops while no log channel is set, so
-  // a channel configured later (env or /app-admin) is picked up live.
+  // a channel configured later (/app-admin) is picked up live. `state` carries
+  // the paused-channel marker across ticks.
+  const state = {};
   const timer = setInterval(() => {
-    pollLogFeed(config, db, apImpl, post).catch((err) => console.error('[logfeed] tick failed:', err.message));
+    pollLogFeed(config, db, apImpl, post, state).catch((err) => console.error('[logfeed] tick failed:', err.message));
   }, intervalMs);
   if (timer.unref) timer.unref();
   return () => clearInterval(timer);
