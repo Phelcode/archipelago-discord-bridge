@@ -409,9 +409,9 @@ export function appAdminModal(current = {}) {
     .setCustomId(MODAL_APP_ADMIN)
     .setTitle('App admin settings')
     .addLabelComponents(
-      textField('guilds', 'Guild IDs (empty=keep, none=clear)', { required: false, maxLength: 1000, value: guilds, description: 'Comma-separated guild IDs for instant command registration' }),
-      textField('log_channel', 'Log channel ID', { required: false, maxLength: 100, value: logChannel, description: 'Running-log channel; empty = keep, "none" = clear' }),
-      textField('hosts', 'Hosts (empty=keep, none=clear)', { required: false, maxLength: 1000, value: hosts, description: 'Comma-separated user mentions or IDs' }),
+      textField('guilds', 'Guild IDs (empty=clear)', { required: false, maxLength: 1000, value: guilds, description: 'Comma-separated guild IDs for instant command registration' }),
+      textField('log_channel', 'Log channel ID', { required: false, maxLength: 100, value: logChannel, description: 'Running-log channel; empty = clear' }),
+      textField('hosts', 'Hosts (empty=clear)', { required: false, maxLength: 1000, value: hosts, description: 'Comma-separated user mentions or IDs' }),
     );
 }
 
@@ -1259,14 +1259,11 @@ const handlers = {
   async 'app-admin'(ctx) {
     const f = ctx.modal?.fields || {};
     const notes = [];
+    // The modal is pre-filled with current values, so the submitted value IS
+    // the new value: an empty field clears it, a deleted entry is removed.
     const guildsRaw = String(f.guilds ?? '').trim();
-    if (guildsRaw) {
-      const ids = guildsRaw === 'none' || guildsRaw === '-'
-        ? []
-        : guildsRaw.split(/[\s,]+/).filter(Boolean);
-      if (!ids.length && guildsRaw !== 'none' && guildsRaw !== '-') {
-        throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
-      }
+    {
+      const ids = guildsRaw.split(/[\s,]+/).filter(Boolean);
       if (!ids.every((id) => /^\d+$/.test(id))) {
         throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
       }
@@ -1283,33 +1280,26 @@ const handlers = {
       }
     }
     const logRaw = String(f.log_channel ?? '').trim();
-    if (logRaw) {
-      if (logRaw === 'none' || logRaw === '-') {
-        ctx.db.setSettings({ logChannelId: null });
-        ctx.config.logChannelId = null;
-        notes.push('running-log channel cleared');
-      } else {
-        if (!/^\d+$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number), or "none" to clear.');
-        ctx.db.setSettings({ logChannelId: logRaw });
-        ctx.config.logChannelId = logRaw;
-        notes.push(`running-log channel set to <#${logRaw}>`);
-      }
+    if (!/^\d*$/.test(logRaw)) throw new UserError('log_channel: must be a Discord channel ID (number); empty clears it.');
+    {
+      const val = logRaw || null;
+      ctx.db.setSettings({ logChannelId: val });
+      ctx.config.logChannelId = val;
+      notes.push(val ? `running-log channel set to <#${val}>` : 'running-log channel cleared');
     }
     const hostsRaw = String(f.hosts ?? '').trim();
-    if (hostsRaw) {
-      let ids = [];
-      if (hostsRaw !== 'none' && hostsRaw !== '-') {
-        for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
-          const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
-          if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
-          if (!ids.includes(m[1])) ids.push(m[1]);
-        }
+    {
+      const ids = [];
+      for (const token of hostsRaw.split(/[\s,]+/).filter(Boolean)) {
+        const m = token.match(/^<@!?(.+)>$/) || token.match(/^(\d+)$/);
+        if (!m) throw new UserError(`hosts: "${token}" is not a user mention or ID.`);
+        if (!ids.includes(m[1])) ids.push(m[1]);
       }
       ctx.db.setHosts(ids);
       notes.push(`hosts set to ${ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`);
     }
     const lines = [
-      '**App admin settings** (empty fields = unchanged, "none" = clear)',
+      '**App admin settings** (fields are pre-filled; empty = cleared)',
       `Owner: <@${ctx.config.discordOwnerId}>`,
       `Command guilds (instant registration): ${ctx.config.discordGuildIds.length ? ctx.config.discordGuildIds.join(', ') : '(none — global only; set via this form)'}`,
       `Running-log channel: ${ctx.config.logChannelId ? `<#${ctx.config.logChannelId}>` : '(none — set via this form)'}`,

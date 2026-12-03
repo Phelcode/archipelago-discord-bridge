@@ -502,20 +502,14 @@ test('app-admin modal sets guilds, log channel and hosts (persisted + applied to
   assert.match(out, /<#333>/);
   assert.match(out, /<@444>, <@555>/);
 
-  // empty fields leave everything unchanged
-  ctx.modal = { fields: { guilds: '', log_channel: '', hosts: '' }, files: {} };
-  await handleCommand('app-admin', ctx);
-  assert.deepEqual(ctx.db.getSettings(), { guildIds: ['111', '222'], logChannelId: '333' });
-  assert.deepEqual(ctx.db.data.hosts, ['444', '555']);
-
-  // removing one entry keeps the others (field replaces the whole list)
-  ctx.modal = { fields: { guilds: '222', log_channel: '', hosts: '<@555>' }, files: {} };
+  // fields are pre-filled, so submitted = new value: removing one entry keeps
+  // the others, and an empty field clears it entirely
+  ctx.modal = { fields: { guilds: '222', log_channel: '333', hosts: '<@555>' }, files: {} };
   await handleCommand('app-admin', ctx);
   assert.deepEqual(ctx.db.getSettings(), { guildIds: ['222'], logChannelId: '333' });
   assert.deepEqual(ctx.db.data.hosts, ['555']);
 
-  // "none" clears the field entirely
-  ctx.modal = { fields: { guilds: 'none', log_channel: 'none', hosts: 'none' }, files: {} };
+  ctx.modal = { fields: { guilds: '', log_channel: '', hosts: '' }, files: {} };
   await handleCommand('app-admin', ctx);
   assert.deepEqual(ctx.db.getSettings(), { guildIds: [], logChannelId: null });
   assert.deepEqual(ctx.db.data.hosts, []);
