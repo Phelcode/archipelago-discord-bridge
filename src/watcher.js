@@ -12,8 +12,8 @@ export async function pollRunningMultiworlds(config, db, apImpl, notify) {
   for (const mw of db.listMultiworlds()) {
     if (mw.status !== 'running' || !apImpl.isServerProcessAlive(mw)) continue;
     const blocked = userIdsOf(mw)
-      .filter((id) => db.getPlayer(id) && db.getPreference(id).blocked)
-      .map((id) => ({ id, slots: db.getWorlds(id).map((w2) => w2.slot) }));
+      .filter((id) => db.getPlayer(id) && db.blockedSlotsIn(id, mw).length)
+      .map((id) => ({ id, slots: db.blockedSlotsIn(id, mw) }));
     if (!blocked.length) continue; // nobody blocked -> don't even read the log
 
     const logFile = path.join(apImpl.multiworldDir(config, mw), 'server.log');

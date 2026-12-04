@@ -184,6 +184,19 @@ test('register modal submit downloads the uploaded yaml and registers the player
   assert.equal(db.getPlayer('user-1').slot, 'Dave');
 });
 
+test('register modal honors the custom slot-name field (name override beats the yaml name)', async () => {
+  const yaml = 'name: Dave\ngame: ChecksFinder\nChecksFinder: {}\n';
+  const { db, dispatch } = setup({}, async () => Buffer.from(yaml));
+  const { interaction, calls } = modal(MODAL_REGISTER, {
+    fieldTypes: { yaml: { type: 19 }, name: { type: 4 } },
+    uploadedFiles: { yaml: new Map([['a1', { id: 'a1', name: 'dave.yaml', size: yaml.length, url: 'https://cdn/dave.yaml' }]]) },
+    textValues: { name: 'DaveCustom' },
+  });
+  await dispatch(interaction);
+  assert.match(calls.editReply[0], /Registered world \*\*DaveCustom\*\*/);
+  assert.equal(db.getPlayer('user-1').slot, 'DaveCustom');
+});
+
 test('/register multiworld: <name> carries the option through the modal and joins on submit', async () => {
   const yaml = 'name: Dave\ngame: ChecksFinder\nChecksFinder: {}\n';
   const { db, dispatch } = setup({}, async () => Buffer.from(yaml));

@@ -129,6 +129,15 @@ export class Store {
     return this.data.preferences[userId] || {};
   }
 
+  // The user's slots that are blocked (item-DM) in the given multiworld: the
+  // global blocked flag covers every slot; blockedSlots maps mw name -> slots.
+  blockedSlotsIn(userId, mw) {
+    const pref = this.getPreference(userId);
+    const mine = this.getWorlds(userId).map((w) => w.slot);
+    if (pref.blocked === true) return mine;
+    return (pref.blockedSlots?.[mw.name] || []).filter((s) => mine.includes(s));
+  }
+
   setPreference(userId, key, value) {
     this.data.preferences[userId] = { ...(this.data.preferences[userId] || {}), [key]: value };
     this.save();
