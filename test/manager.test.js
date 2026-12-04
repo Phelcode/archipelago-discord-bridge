@@ -124,6 +124,24 @@ test('stagePlayers stages every world (slot) of every member user', async () => 
   assert.deepEqual(staged.sort(), ['Alice', 'Alice2', 'Bob']);
   assert.deepEqual(fs.readdirSync(path.join(multiworldDir(config, mw), 'Players')).sort(), ['Alice.yaml', 'Alice2.yaml', 'Bob.yaml']);
 });
+
+test('stagePlayers rewrites the yaml "name" to the registered slot when a custom slot name was chosen at /register', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-stage3-'));
+  const config = { dataDir, apDir: dataDir };
+  const db = new Store(path.join(dataDir, 'db.json'));
+  // registered with slot override "CustomSlot", but the uploaded yaml says name: Dave
+  db.setPlayer('u1', { slot: 'CustomSlot', game: 'ChecksFinder' });
+  fs.mkdirSync(path.join(dataDir, 'players', 'u1'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'players', 'u1', 'CustomSlot.yaml'), 'name: Dave\ngame: ChecksFinder\nChecksFinder: {}\n');
+  const mw = { name: 'g', userIds: ['u1'] };
+  const staged = stagePlayers(config, db, mw);
+  assert.deepEqual(staged, ['CustomSlot']);
+  const stagedYaml = fs.readFileSync(path.join(multiworldDir(config, mw), 'Players', 'CustomSlot.yaml'), 'utf8');
+  assert.match(stagedYaml, /^name: CustomSlot$/m, 'staged yaml carries the custom slot name so generation uses it');
+  assert.match(stagedYaml, /game: ChecksFinder/);
+  // the original upload is untouched
+  assert.match(fs.readFileSync(path.join(dataDir, 'players', 'u1', 'CustomSlot.yaml'), 'utf8'), /^name: Dave$/m);
+});
 test('ensureApRequirements pip-installs the requirements file into the AP venv, and skips when not possible', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-req-'));
   const apDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-apdir-'));

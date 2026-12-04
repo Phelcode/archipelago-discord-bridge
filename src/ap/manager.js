@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import YAML from 'yaml';
 import { userIdsOf } from '../store.js';
 
 // Archipelago accepts seeds in [0, 10^20); we stay well inside safe-integer
@@ -256,7 +257,21 @@ export function stagePlayers(config, db, mw) {
       const src = path.join(config.dataDir, 'players', userId, `${world.slot}.yaml`);
       if (!fs.existsSync(src)) continue;
       const dest = path.join(playersDir, `${world.slot}.yaml`);
-      fs.copyFileSync(src, dest);
+      // AP takes the slot name from the yaml's "name" field, not the file
+      // name — rewrite it so a custom slot name chosen at /register is the
+      // slot name in the generated multiworld (the uploaded original in
+      // dataDir/players is left untouched).
+      try {
+        const doc = YAML.parse(fs.readFileSync(src, 'utf8'));
+        if (doc && typeof doc === 'object' && String(doc.name ?? '') !== world.slot) {
+          doc.name = world.slot;
+          fs.writeFileSync(dest, YAML.stringify(doc));
+        } else {
+          fs.copyFileSync(src, dest);
+        }
+      } catch {
+        fs.copyFileSync(src, dest);
+      }
       staged.push(world.slot);
     }
   }
