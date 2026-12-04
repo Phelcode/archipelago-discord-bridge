@@ -986,6 +986,26 @@ test('/multiworld action: start with a zip that has no player files (or a broken
   assert.equal(posts.length, 0);
 });
 
+test('register reply includes the download link of the posted player file (from the channel message attachments)', async () => {
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  const zip = path.join(ctx.config.dataDir, 'AP_6.zip');
+  fs.writeFileSync(zip, buildZip([{ name: 'AP_6_P1_Alice.apmc', data: Buffer.from('apmc!') }]));
+  ctx.db.setMultiworld('g', { name: 'g', status: 'generated', multidata: zip, seed: '6', seedNumber: 6, userIds: [] });
+  const yaml = 'name: Alice\ngame: Minecraft\nMinecraft: {}\n';
+  const playerCtx = makeCtx({
+    db: ctx.db, config: ctx.config, userId: 'user-1',
+    options: { multiworld: 'g' },
+    attachments: { yaml: { filename: 'alice.yaml', size: yaml.length, url: 'u' } },
+    download: async () => Buffer.from(yaml),
+  });
+  const url = 'https://cdn.discordapp.com/attachments/1/2/AP_6_P1_Alice.apmc';
+  playerCtx.postToChannel = async () => ({ attachments: new Map([['k', { name: 'AP_6_P1_Alice.apmc', url }]]) });
+  const out = await handleCommand('register', playerCtx);
+  assert.match(out, /joined multiworld \*\*g\*\*/);
+  assert.ok(out.includes(url), 'register reply should include the attachment download link');
+});
+
 test('register into an already-generated multiworld DMs the joining player their file', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');

@@ -635,6 +635,7 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
   // is the yaml "name", which is the slot unless overridden at registration
   const byPlayer = new Map(files.map((f) => [f.player, f]));
   const attachments = [];
+  const fileNotes = [];
   const lines = [];
   for (const userId of userIdsOf(mw)) {
     if (onlyUserId && userId !== onlyUserId) continue;
@@ -649,21 +650,28 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
       if (!file) continue;
       attachments.push({ attachment: fs.readFileSync(file.path), name: file.entry });
       lines.push(`• **${file.entry}** → <@${userId}> (${world.slot}, ${world.game})`);
-      notes.push(`**${file.entry}** → <@${userId}> (${world.slot})`);
+      fileNotes.push(`**${file.entry}** → <@${userId}> (${world.slot})`);
     }
   }
   if (!attachments.length) return notes;
   const header = `Player files for multiworld **${mw.name}** — load yours in your game:`;
+  const postedUrls = new Map(); // zip entry name -> CDN url of the posted attachment
   for (let i = 0; i < attachments.length; i += 10) { // Discord allows 10 files per message
     try {
       const chunkLines = lines.slice(i, i + 10).join('\n');
-      await ctx.postToChannel(i === 0 ? `${header}\n${chunkLines}` : chunkLines, attachments.slice(i, i + 10));
+      const msg = await ctx.postToChannel(i === 0 ? `${header}\n${chunkLines}` : chunkLines, attachments.slice(i, i + 10));
+      for (const a of msg?.attachments?.values?.() ?? []) if (a?.url) postedUrls.set(a.name, a.url);
     } catch (err) {
       console.error(`[files] posting player files failed: ${err.message}`);
       notes.push(`could not post player files (${err.message})`);
     }
   }
-  return notes;
+  // append the download link to each file note so the (ephemeral) command
+  // reply links the attachment too, not just the channel post
+  return [...fileNotes.map((n, i) => {
+    const url = postedUrls.get(attachments[i]?.name);
+    return url ? `${n} — ${url}` : n;
+  }), ...notes];
 }
 
 function parsePlayerYaml(buffer, overrideName) {
