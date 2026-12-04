@@ -46,25 +46,24 @@ test('blocked players get a DM per new item send in the log; offset advances; no
   const dms = [];
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
   assert.equal(ap.calls.probe, 0, 'watcher never opens a websocket');
-  assert.equal(dms.length, 1); // only Alice is blocked; Bob's send is ignored
-  assert.equal(dms[0][0], 'u1');
-  assert.match(dms[0][1], /Map Bombs/);
-  assert.match(dms[0][1], /Bob/);
-  assert.match(dms[0][1], /2026-01-02 03:04:05,678/);
+  // no cursor yet (legacy db / first block): jump to end, DM nothing historical
+  assert.equal(dms.length, 0);
   assert.equal(db.getPreference('u1').lastReceivedIndex.g, 1);
   assert.ok(db.getMultiworld('g').logOffset > 0);
 
-  // second tick with one more send to Alice: exactly one more DM
+  // second tick with one more send to Alice: exactly one DM
   const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
   fs.appendFileSync(logFile, SEND_ALICE_2 + '\n');
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
-  assert.equal(dms.length, 2);
-  assert.match(dms[1][1], /Progressive Sword/);
+  assert.equal(dms.length, 1);
+  assert.equal(dms[0][0], 'u1');
+  assert.match(dms[0][1], /Progressive Sword/);
+  assert.match(dms[0][1], /Bob/);
   assert.equal(db.getPreference('u1').lastReceivedIndex.g, 2);
 
   // third tick, nothing new: no DM
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
-  assert.equal(dms.length, 2);
+  assert.equal(dms.length, 1);
 });
 
 test('games with no blocked players are not even read; non-running/dead games skipped', async () => {
@@ -80,14 +79,16 @@ test('games with no blocked players are not even read; non-running/dead games sk
   ap.isServerProcessAlive = (g) => g.name !== 'dead';
   const dms = [];
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
-  // u1 is blocked and in 'g' (running+alive) -> one DM from g; dead/stopped skipped
-  assert.equal(dms.length, 1);
+  // u1 is blocked and in 'g' (running+alive), but has no cursor yet -> first
+  // tick only initializes the cursor (no DM replay of the historical send)
+  assert.equal(dms.length, 0);
+  assert.equal(db.getPreference('u1').lastReceivedIndex.g, 1);
 
   // now unblock everyone -> log not read, no offset change
   db.setPreference('u1', 'blocked', false);
   const before = db.getMultiworld('g').logOffset;
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
-  assert.equal(dms.length, 1);
+  assert.equal(dms.length, 0);
   assert.equal(db.getMultiworld('g').logOffset, before);
 });
 
@@ -130,6 +131,7 @@ test('a blocked user gets DMs for items sent to any of their slots', async () =>
     '[MultiServer at 2026-01-02 03:04:05,678]: (Team #1) Bob sent Map Bombs to Alice (Tile 3)',
     '[MultiServer at 2026-01-02 03:05:00,000]: (Team #1) Bob sent Key to Alice2 (Tile 7)',
   ]);
+  db.setPreference('u1', 'lastReceivedIndex', { g: 0 }); // cursor at start: both sends are new
   const ap = apStub();
   const dms = [];
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
