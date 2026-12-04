@@ -46,7 +46,7 @@ test('store starts empty when file is missing or corrupt', () => {
   assert.deepEqual(store2.data, { hosts: [], players: {}, worlds: {}, multiworlds: {}, preferences: {}, settings: {} });
 });
 
-test('store persists per-user preferences and tolerates old db files', () => {
+test('store persists per-user preferences and tolerates db files without newer fields', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adb-store-'));
   const file = path.join(dir, 'db.json');
   fs.writeFileSync(file, JSON.stringify({ hosts: ['1'], players: {}, multiworlds: {} })); // no preferences key

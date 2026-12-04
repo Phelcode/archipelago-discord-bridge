@@ -29,7 +29,7 @@ function createHealthServer(config) {
 
 // On boot, multiworlds marked running are restarted:
 // their Archipelago server is spawned again (reusing the existing multiworld)
-// on their old port or the next free one. Games stuck in 'generating', or
+// on their assigned port or the next free one. Games stuck in 'generating', or
 // running without a multiworld, are marked stopped.
 export async function restartRunningMultiworlds(config, db, apImpl = ap) {
   for (const mw of db.listMultiworlds()) {

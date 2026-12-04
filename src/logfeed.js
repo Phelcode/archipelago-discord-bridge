@@ -70,8 +70,8 @@ export async function pollLogFeed(config, db, apImpl, post, state = {}) {
     if (start === undefined || start === null || start === 0 || start > end) {
       // First sighting of this log (or the log was truncated/rotated since):
       // start at the end so a bridge restart never floods the channel with
-      // the whole previous session. 0 counts as uninitialized: legacy dbs
-      // migrated with logFeedOffset: 0 must not replay from byte 0.
+      // the whole previous session. 0 counts as uninitialized and must not
+      // replay from byte 0.
       mw.logFeedOffset = end;
       db.setMultiworld(mw.name, mw);
       continue;
