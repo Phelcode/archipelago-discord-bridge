@@ -343,6 +343,48 @@ test('stats on a non-running game fails with a clear message', async () => {
   await assert.rejects(() => handleCommand('stats', ctx), /not running/);
 });
 
+test('/stats bootstraps the probe from registered/staged slots when nobody is joined to the multiworld', async () => {
+  // player registered, but never joined the multiworld (userIds empty)
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [], apworlds: [] });
+  const seen = [];
+  ctx.ap = {
+    ...realAp,
+    async probe(config, mw, mode, slot, timeout, slots) {
+      seen.push(slots);
+      return {
+        room: { seed_name: '123', games: ['ChecksFinder'] },
+        players: [{ slot: 2, name: 'Alice', game: 'ChecksFinder', checked: [], total: 25, hint_points: 0, status: 20 }],
+        hints: {},
+      };
+    },
+  };
+  ctx.options = { multiworld: 'g' };
+  const out = await handleCommand('stats', ctx);
+  assert.match(out, /Alice/);
+  assert.deepEqual(seen[0], ['Alice'], 'probe gets the registered slot even though nobody joined');
+
+  // no registered players at all: fall back to the slots staged at generation time
+  const ctx2 = makeCtx();
+  ctx2.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [], apworlds: [] });
+  const playersDir = path.join(realAp.multiworldDir(ctx2.config, ctx2.db.getMultiworld('g')), 'Players');
+  fs.mkdirSync(playersDir, { recursive: true });
+  fs.writeFileSync(path.join(playersDir, 'Carol.yaml'), 'name: Carol\n');
+  const seen2 = [];
+  ctx2.ap = {
+    ...realAp,
+    async probe(config, mw, mode, slot, timeout, slots) {
+      seen2.push(slots);
+      return { room: { games: [] }, players: [], hints: {} };
+    },
+  };
+  ctx2.options = { multiworld: 'g' };
+  const out2 = await handleCommand('stats', ctx2);
+  assert.match(out2, /No player slots found/);
+  assert.deepEqual(seen2[0], ['Carol'], 'probe falls back to the generation-staged slots');
+});
+
 test('status lists active games by default, finished via scope, everything via all', async () => {
   const ctx = makeCtx();
   ctx.db.setMultiworld('live', { name: 'live', status: 'running', port: 39001, userIds: [] });
