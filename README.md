@@ -14,7 +14,7 @@ Roles are assigned by Discord ID:
 |---|---|---|
 | **Owner** | Discord ID in `.env` (`DISCORD_OWNER_ID`) | Everything, plus `/app-admin` (app DM only) to manage command guilds, the log channel and host roles |
 | **Host** | Assigned by the owner via `/app-admin` (hosts field) | `/setup-multiworld`, `/upload-apworld`, `/multiworld` (action: start|stop|delete), `/manage`, `/option` |
-| **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/stats`, `/unregister`, `/profile` (incl. blocked: yes/no for item DMs) |
+| **Player** | Anyone who runs `/register` with a yaml per world (joins via `multiworld:`) | `/hints` (if enabled), `/received`, `/stats`, `/unregister`, `/profile` (incl. blocked: yes/no for item DMs, files: yes to re-send your per-player files) |
 | **Spectator** | Everyone (including players and hosts) | `/status`, `/stats`, `/players` |
 
 ## How it works
@@ -143,6 +143,7 @@ Roles are assigned by Discord ID:
 
   `/player` and `/option` are written to the running server's **stdin console** (the bridge spawns MultiServer with a stdin pipe; replies are printed to stdout, which lands in `server.log`, and the bridge reads the new tail lines back as the command result). Running them on the console — rather than via `!admin` over a slot's websocket — means they are not broadcast to players as "<slot>: !admin …" chat and no player slot ever gets admin. (`!admin` exists only if an admin password was set in `/setup-multiworld`.) Servers are spawned with `--release_mode enabled` so players can also `!release` their own removed slots on `/unregister`.
   - `/profile` shows your role and registration; `/profile responses: private` makes **all** replies to your commands private (only you see them) — choice labels say "private — only I see the replies" / "public — everyone sees the replies (default)"
+  - `/profile files: yes [multiworld: <name>]` re-posts your per-player files (e.g. Minecraft's `.apmc`) in the channel you ran it in, for every active multiworld you're in (or just the one named via `multiworld:`) — handy if you lost the original post
 - `/setup-multiworld` — host: create a multiworld (always opens a modal: name + optional join password + optional admin password + optional seed + optional spoiler access, random seed if empty) and reset player registrations — everyone must `/register` again. The join password is what players use to connect (`--password`); the admin password (`--server_password`) enables `!admin` remote admin for humans — the bridge itself always uses the server console, and neither password is ever echoed back
 - `/upload-apworld` — host: always opens a modal (`.apworld` file-upload field only; apworlds are global and usable in any multiworld)
 - `/multiworld multiworld: action: [port:]` — host: `action: start` generates the multiworld if needed, then starts the Archipelago server (`port:` optional); `action: stop` stops the server; `action: delete` stops it if running, then deletes the multiworld and its files

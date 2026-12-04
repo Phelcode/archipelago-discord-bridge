@@ -32,7 +32,7 @@ export const COMMAND_DEFINITIONS = [
   },
   {
     name: 'profile',
-    description: 'Show your role/registration; set reply visibility and blocked (item DM) status',
+    description: 'Show your role/registration; set reply visibility, blocked (item DM) status, re-send your files',
     options: [
       {
         name: 'responses',
@@ -54,6 +54,13 @@ export const COMMAND_DEFINITIONS = [
           { name: 'no — default, no DMs', value: 'no' },
         ],
       },
+      {
+        name: 'files',
+        description: 'Re-post your per-player files (e.g. Minecraft .apmc) in this channel for an active multiworld',
+        type: BOOLEAN,
+        required: false,
+      },
+      multiworldOption(false),
     ],
   },
   {
@@ -451,7 +458,7 @@ export const COMMAND_SUMMARIES = {
   glossary: 'Archipelago terms used here (multiworld, world, slot, seed, room, yaml, apworld, check, hint, release)',
   register: 'Register a world/slot (upload your .yaml in the form); repeat for more; multiworld: auto-joins it',
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
-  profile: 'Your role/registration; set private/public replies and blocked (item DM) status',
+  profile: 'Your role/registration; set private/public replies, blocked (item DMs), re-send your per-player files (files: yes)',
   manage: '[host] Manage a player on the server (form: action release/collect/alias/hint/send/send-location)',
   option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
@@ -743,6 +750,7 @@ const handlers = {
         '1. `/register [multiworld:]` — upload a yaml per world (slot); repeat to add more worlds. With `multiworld:` you also join that multiworld',
         '2. `/stats` — watch progress (view: multiworld for totals); `/hints`, `/received` — your hints and items',
         '3. `/profile blocked: yes` — get a DM when someone sends you an item',
+        '4. `/profile files: yes` — re-post your per-player files (e.g. .apmc) here if you lost them',
       );
     } else {
       lines.push(
@@ -880,6 +888,32 @@ const handlers = {
         ? 'You are now marked **blocked**: you get a DM only for items sent to you from now on (nothing already received is re-sent).'
         : 'You are now **unblocked** (the default): no DMs for incoming items.');
     }
+    if (ctx.options.files) {
+      let targets = ctx.db.listMultiworlds().filter((m) => ACTIVE_STATUSES.has(m.status) && userIdsOf(m).includes(ctx.userId));
+      if (ctx.options.multiworld) {
+        const mw = ctx.db.getMultiworld(ctx.ap.slugify(ctx.options.multiworld));
+        if (!mw) throw new UserError(`Unknown multiworld "${ctx.options.multiworld}".`);
+        if (!userIdsOf(mw).includes(ctx.userId)) throw new UserError(`You are not in multiworld **${mw.name}**.`);
+        if (!ACTIVE_STATUSES.has(mw.status)) throw new UserError(`Multiworld **${mw.name}** is not active (status: ${mw.status}).`);
+        targets = [mw];
+      }
+      if (!targets.length) throw new UserError('You are not in any active multiworld.');
+      for (const mw of targets) {
+        if (!mw.multidata || !fs.existsSync(mw.multidata)) {
+          notes.push(`Multiworld **${mw.name}** has no generated files yet (status: ${mw.status}) — nothing to re-send.`);
+          continue;
+        }
+        try {
+          const fileNotes = await sendPlayerFiles(ctx, mw, ctx.userId);
+          notes.push(fileNotes.length
+            ? `Re-posted your files for **${mw.name}** in this channel: ${fileNotes.join('; ')}.`
+            : `No per-player files found for you in **${mw.name}** (only some games, e.g. Minecraft, produce them).`);
+        } catch (err) {
+          console.error(`[files] ${err.message}`);
+          notes.push(`Could not re-post your files for **${mw.name}** (${err.message}).`);
+        }
+      }
+    }
     const blocked = Boolean(ctx.db.getPreference(ctx.userId).blocked);
     const current = ctx.db.getPreference(ctx.userId).privateResponses
       ? 'private (only you can see them)'
@@ -890,6 +924,7 @@ const handlers = {
       player ? `Registered worlds: ${ctx.db.getWorlds(ctx.userId).map((w) => `**${w.slot}** (${w.game})`).join(', ')}` : 'Not registered — use /register (you can register several worlds, each with its own yaml)',
       `Replies to your commands: **${current}** — change with \`/profile responses: private|public\``,
       `Blocked (DM when someone sends you an item): **${blocked ? 'yes' : 'no (default)'}** — change with \`/profile blocked: yes|no\``,
+      'Per-player files (e.g. Minecraft .apmc): re-post yours in this channel with `/profile files: yes [multiworld: <name>]`',
       ...notes.map((n) => `✅ ${n}`),
     ].filter(Boolean).join('\n');
   },

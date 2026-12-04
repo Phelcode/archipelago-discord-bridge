@@ -813,6 +813,47 @@ test('register into an already-generated multiworld DMs the joining player their
   assert.equal(posts[0].files[0].attachment.toString(), 'apmc!');
 });
 
+test('/profile files: yes re-posts the player\'s per-player files (e.g. .apmc) in the channel for active multiworlds they are in', async () => {
+  const ctx = makeCtx({ userId: 'user-1' });
+  const zip = path.join(ctx.config.dataDir, 'AP_5.zip');
+  fs.writeFileSync(zip, buildZip([{ name: 'AP_5_P1_Alice.apmc', data: Buffer.from('apmc!') }]));
+  ctx.db.setMultiworld('g', { name: 'g', status: 'generated', multidata: zip, seed: '5', seedNumber: 5, userIds: ['user-1'] });
+  ctx.db.setMultiworld('old', { name: 'old', status: 'stopped', multidata: zip, userIds: ['user-1'] });
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  const posts = [];
+  ctx.postToChannel = async (text, files) => { posts.push({ text, files }); };
+  ctx.options = { files: true };
+  const out = await handleCommand('profile', ctx);
+  assert.match(out, /Re-posted your files for \*\*g\*\*/);
+  assert.match(out, /\*\*AP_5_P1_Alice\.apmc\*\* \u2192 <@user-1>/);
+  assert.equal(posts.length, 1); // only the active multiworld, not the stopped one
+  assert.equal(posts[0].files[0].name, 'AP_5_P1_Alice.apmc');
+  assert.equal(posts[0].files[0].attachment.toString(), 'apmc!');
+});
+
+test('/profile files: yes with multiworld: targets just that one; errors when not in any active multiworld', async () => {
+  const ctx = makeCtx({ userId: 'user-1' });
+  const zip = path.join(ctx.config.dataDir, 'AP_7.zip');
+  fs.writeFileSync(zip, buildZip([{ name: 'AP_7_P1_Alice.apmc', data: Buffer.from('x') }]));
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', multidata: zip, userIds: ['user-1'] });
+  ctx.db.setMultiworld('h', { name: 'h', status: 'generated', multidata: zip, userIds: ['user-1'] });
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  const posts = [];
+  ctx.postToChannel = async (text, files) => { posts.push({ text, files }); };
+  ctx.options = { files: true, multiworld: 'h' };
+  const out = await handleCommand('profile', ctx);
+  assert.match(out, /Re-posted your files for \*\*h\*\*/);
+  assert.equal(posts.length, 1);
+  assert.match(posts[0].text, /multiworld \*\*h\*\*/);
+  ctx.db.setMultiworld('k', { name: 'k', status: 'running', multidata: zip, userIds: ['someone-else'] });
+  ctx.options = { files: true, multiworld: 'k' };
+  await assert.rejects(() => handleCommand('profile', ctx), /not in multiworld/);
+  const ctx2 = makeCtx({ userId: 'user-2' });
+  ctx2.db.setMultiworld('g', { name: 'g', status: 'stopped', userIds: ['user-2'] });
+  ctx2.options = { files: true };
+  await assert.rejects(() => handleCommand('profile', ctx2), /not in any active multiworld/);
+});
+
 
 
 function mockClient({ failGuild = false, failAppEdit = false, existingGlobal = [], existingGuilds = {} } = {}) {
