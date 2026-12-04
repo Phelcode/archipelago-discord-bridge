@@ -786,6 +786,9 @@ const handlers = {
 
   async register(ctx) {
     const targetMultiworld = ctx.options.multiworld ? resolveMultiworld(ctx, ctx.options.multiworld) : null;
+    if (targetMultiworld?.status === 'running') {
+      throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (running) — its slots were fixed when it was generated, so you can't join it anymore. Join a multiworld before the host starts it.`);
+    }
     const att = ctx.attachments.yaml || ctx.modal?.files?.yaml?.[0];
     if (!att) throw new UserError('Attach a .yaml file in the form.');
     if (!/\.ya?ml$/i.test(att.filename)) throw new UserError(`"${att.filename}" is not a .yaml file.`);
@@ -799,11 +802,12 @@ const handlers = {
     ctx.db.setPlayer(ctx.userId, { slot, game });
     const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot).join(', ');
     let target = targetMultiworld;
-    const active = ctx.db.listMultiworlds().filter((m) => ACTIVE_STATUSES.has(m.status));
+    // a running multiworld is already in play — its slots are fixed, no joining
+    const active = ctx.db.listMultiworlds().filter((m) => ACTIVE_STATUSES.has(m.status) && m.status !== 'running');
     if (!target && active.length === 1) target = active[0];
     if (!target) {
       return `Registered world **${slot}** (${game}). Your worlds: ${mySlots}.`
-        + (active.length > 1 ? ` ${active.length} active multiworlds (${active.map((m) => m.name).join(', ')}) — re-run /register with multiworld: <name> to join one.` : '');
+        + (active.length > 1 ? ` ${active.length} multiworlds open for joining (${active.map((m) => m.name).join(', ')}) — re-run /register with multiworld: <name> to join one.` : '');
     }
     joinMultiworld(ctx, target);
     let fileNote = '';
