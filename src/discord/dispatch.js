@@ -14,6 +14,30 @@ export async function downloadAttachment(url) {
 // Ephemeral replies are set via flags.
 const ephemeralOpts = (ephemeral) => (ephemeral ? { flags: MessageFlags.Ephemeral } : {});
 
+// Modals don't carry the invoking command's options, so they are encoded into
+// the modal custom id as "<base>:<base64url JSON>" (Discord caps ids at 100
+// chars; if the payload would exceed that, the modal falls back to the base id).
+const MODAL_CUSTOM_ID_MAX = 100;
+function encodeModalCustomId(baseId, options) {
+  const payload = Object.fromEntries(
+    Object.entries(options ?? {}).filter(([, v]) => v !== undefined && v !== null),
+  );
+  if (!Object.keys(payload).length) return baseId;
+  const id = `${baseId}:${Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')}`;
+  return id.length <= MODAL_CUSTOM_ID_MAX ? id : baseId;
+}
+function decodeModalCustomId(customId) {
+  const sep = String(customId).indexOf(':');
+  if (sep === -1) return { base: customId, options: {} };
+  const base = String(customId).slice(0, sep);
+  try {
+    const options = JSON.parse(Buffer.from(String(customId).slice(sep + 1), 'base64url').toString('utf8'));
+    return { base, options: options && typeof options === 'object' ? options : {} };
+  } catch {
+    return { base, options: {} };
+  }
+}
+
 export function chunkContent(text, max = 1900) {
   if (text.length <= max) return [text];
   const chunks = [];
@@ -108,7 +132,7 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
     const wantsPrivate = Boolean(db.getPreference(userId).privateResponses);
 
     if (interaction.isModalSubmit?.()) {
-      const customId = interaction.customId;
+      const { base: customId, options: carriedOptions } = decodeModalCustomId(interaction.customId);
       const perm = MODAL_PERMISSIONS[customId];
       if (!perm) {
         await interaction.reply({ content: '❌ Unknown form.', ...ephemeralOpts(true) });
@@ -125,6 +149,8 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
       const ephemeral = wantsPrivate || customId === MODAL_REGISTER || customId === MODAL_APP_ADMIN;
       await interaction.deferReply(ephemeralOpts(ephemeral));
       const ctx = interactionToCtx(interaction, { config, db, download, client });
+      ctx.modalCustomId = customId;
+      Object.assign(ctx.options, carriedOptions);
       await finishWithResult(interaction, ctx, (c) => handleModal(customId, c));
       return;
     }
@@ -141,8 +167,15 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
       return;
     }
     // These commands always answer with a modal (file upload / form fields).
+    // The command's options (e.g. register's multiworld:) are carried in the
+    // modal custom id so they survive the modal round-trip.
     if (ALWAYS_MODAL[name]) {
-      await interaction.showModal(ALWAYS_MODAL[name]({ config, db }));
+      const modal = ALWAYS_MODAL[name]({ config, db });
+      const baseId = modal.toJSON().custom_id;
+      const { options } = interactionToCtx(interaction, { config, db, download, client });
+      const customId = encodeModalCustomId(baseId, options);
+      if (customId !== baseId) modal.setCustomId(customId);
+      await interaction.showModal(modal);
       return;
     }
     const ephemeral = wantsPrivate || EPHEMERAL_COMMANDS.has(name);

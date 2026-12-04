@@ -184,6 +184,29 @@ test('register modal submit downloads the uploaded yaml and registers the player
   assert.equal(db.getPlayer('user-1').slot, 'Dave');
 });
 
+test('/register multiworld: <name> carries the option through the modal and joins on submit', async () => {
+  const yaml = 'name: Dave\ngame: ChecksFinder\nChecksFinder: {}\n';
+  const { db, dispatch } = setup({}, async () => Buffer.from(yaml));
+  db.setMultiworld('my-game', { name: 'my-game', status: 'setup', userIds: [] });
+  db.setMultiworld('other-game', { name: 'other-game', status: 'setup', userIds: [] });
+  const { interaction, calls } = chat('register', { options: [{ name: 'multiworld', type: 3, value: 'my-game' }] });
+  await dispatch(interaction);
+  assert.equal(calls.showModal.length, 1);
+  const customId = calls.showModal[0].toJSON().custom_id;
+  assert.ok(customId.startsWith(`${MODAL_REGISTER}:`), 'option payload is encoded in the custom id');
+  assert.ok(customId.length <= 100, 'custom id stays within Discord\'s limit');
+
+  const { interaction: sub, calls: subCalls } = modal(customId, {
+    fieldTypes: { yaml: { type: 19 }, name: { type: 4 } },
+    uploadedFiles: { yaml: new Map([['a1', { id: 'a1', name: 'dave.yaml', size: yaml.length, url: 'https://cdn/dave.yaml' }]]) },
+    textValues: { name: '' },
+  });
+  await dispatch(sub);
+  assert.match(subCalls.editReply[0], /joined multiworld \*\*my-game\*\*/);
+  assert.deepEqual(db.getMultiworld('my-game').userIds, ['user-1']);
+  assert.deepEqual(db.getMultiworld('other-game').userIds, []);
+});
+
 test('setup-multiworld modal submit creates the game for a host', async () => {
   const { db, dispatch } = setup();
   db.addHost('host-1');
