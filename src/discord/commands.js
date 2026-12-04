@@ -190,25 +190,31 @@ function fmtErr(err) {
   return typeof err?.retryAfter === 'number' ? `${base}, retry_after ${err.retryAfter}s` : base;
 }
 
-export async function registerAllCommands(client, { guildIds = [], definitions }) {
-  try {
-    await client.application.edit({ integration_types: INTEGRATION_TYPES_BOTH });
-    console.log('[commands] integration types set to guild + user install');
-  } catch (err) {
-    console.warn(`[commands] could not set integration_types (${fmtErr(err)}); enable Guild + User install in the dev portal if needed.`);
+export async function registerAllCommands(client, { guildIds = [], definitions, includeGlobal = true }) {
+  if (includeGlobal) {
+    try {
+      await client.application.edit({ integration_types: INTEGRATION_TYPES_BOTH });
+      console.log('[commands] integration types set to guild + user install');
+    } catch (err) {
+      console.warn(`[commands] could not set integration_types (${fmtErr(err)}); enable Guild + User install in the dev portal if needed.`);
+    }
   }
   // A global PUT failure must not block guild registration: guild command
   // routes have their own, generous rate-limit buckets and are the instant
   // path. The global error is rethrown after the guild loop so the scheduler
   // keeps retrying it.
   let globalError = null;
-  console.log(`[commands] registering ${definitions.length} global commands...`);
-  try {
-    await client.application.commands.set(globalCommandPayload(definitions));
-    console.log(`[commands] registered ${definitions.length} global commands (guild + user install, all contexts incl. DMs).`);
-  } catch (err) {
-    globalError = err;
-    console.error(`[commands] global PUT failed: ${fmtErr(err)}`);
+  if (includeGlobal) {
+    // The global set only depends on the definitions, not the guild list —
+    // guild changes (via /app-admin) must not re-PUT it.
+    console.log(`[commands] registering ${definitions.length} global commands...`);
+    try {
+      await client.application.commands.set(globalCommandPayload(definitions));
+      console.log(`[commands] registered ${definitions.length} global commands (guild + user install, all contexts incl. DMs).`);
+    } catch (err) {
+      globalError = err;
+      console.error(`[commands] global PUT failed: ${fmtErr(err)}`);
+    }
   }
   for (const guildId of guildIds) {
     try {
@@ -1267,16 +1273,24 @@ const handlers = {
       if (!ids.every((id) => /^\d+$/.test(id))) {
         throw new UserError('guilds: must be comma-separated Discord guild IDs (numbers only).');
       }
+      // Only re-register (global PUT + per-guild PUTs) when the list actually
+      // changed — the modal is pre-filled, so most submits change nothing.
+      const prev = [...(ctx.db.getSettings().guildIds || [])].sort();
+      const changed = JSON.stringify([...ids].sort()) !== JSON.stringify(prev);
       ctx.db.setSettings({ guildIds: ids });
       ctx.config.discordGuildIds = ids;
       notes.push(ids.length ? `command guilds set to ${ids.join(', ')}` : 'command guilds cleared (global only)');
-      if (ctx.client) {
+      if (changed && ctx.client) {
         try {
-          await registerCommandsNow(ctx.client, ctx.config, { guildIds: ids, definitions: COMMAND_DEFINITIONS });
-          notes.push('commands pushed to those guilds (instant there); global set re-registered too');
+          // guild-list changes only need per-guild PUTs; the global set is
+          // unchanged and is managed by the boot scheduler's hash check
+          await registerCommandsNow(ctx.client, ctx.config, { guildIds: ids, definitions: COMMAND_DEFINITIONS, includeGlobal: false });
+          notes.push('commands pushed to those guilds (instant there); global set unchanged, not re-registered');
         } catch (err) {
           notes.push(`commands not pushed yet (${err.message}) — they are registered on next boot`);
         }
+      } else if (!changed) {
+        notes.push('command guilds unchanged — no re-registration');
       }
     }
     const logRaw = String(f.log_channel ?? '').trim();

@@ -1349,3 +1349,30 @@ test('/help and /commands are in sync with the actual command set (no stale comm
     assert.ok(names.includes(m[1].slice(1)), `glossary references unknown command ${m[1]}`);
   }
 });
+
+test('app-admin: unchanged guild list skips re-registration; changed list only PUTs guilds, never global', async () => {
+  const ctx = makeCtx({ userId: 'owner-1' });
+  const calls = { global: 0, guild: 0 };
+  ctx.client = {
+    application: {
+      edit: async () => {},
+      commands: { set: async () => { calls.global++; } },
+    },
+    guilds: { fetch: async () => ({ commands: { set: async () => { calls.guild++; } } }) },
+  };
+  ctx.modal = { fields: { guilds: '111', log_channel: '', hosts: '' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.equal(calls.guild, 1, 'first set pushes the guild');
+  assert.equal(calls.global, 0, 'global PUT skipped — definitions unchanged');
+  // submit again with the same values (pre-filled modal resubmit)
+  ctx.modal = { fields: { guilds: '111', log_channel: '', hosts: '' }, files: {} };
+  const out = await handleCommand('app-admin', ctx);
+  assert.equal(calls.guild, 1, 'no re-registration when nothing changed');
+  assert.equal(calls.global, 0);
+  assert.match(out, /unchanged — no re-registration/);
+  // changed list -> guild PUT again, still no global PUT
+  ctx.modal = { fields: { guilds: '111, 222', log_channel: '', hosts: '' }, files: {} };
+  await handleCommand('app-admin', ctx);
+  assert.equal(calls.guild, 3, 'changed list re-pushes both guilds');
+  assert.equal(calls.global, 0, 'global never re-PUT from /app-admin');
+});
