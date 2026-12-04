@@ -189,6 +189,32 @@ test('/register auto-joins the single active multiworld; with several active, as
   assert.deepEqual(ctx.db.getMultiworld('y').userIds, []);
 });
 
+test('/register cannot join a multiworld that is already running (slots are fixed at generation)', async () => {
+  const yaml = 'name: Alice\ngame: ChecksFinder\nChecksFinder: {}\n';
+  const mk = (ctx, options) => makeCtx({
+    db: ctx.db, config: ctx.config,
+    options,
+    attachments: { yaml: { filename: 'a.yaml', size: yaml.length, url: 'u' } },
+    download: async () => Buffer.from(yaml),
+  });
+  const ctx = makeCtx();
+  ctx.db.setMultiworld('live', { name: 'live', status: 'running', port: 39001, userIds: [] });
+  // explicit multiworld: on a running multiworld -> rejected, nothing registered/joined
+  await assert.rejects(() => handleCommand('register', mk(ctx, { multiworld: 'live' })), /already in play/);
+  assert.deepEqual(ctx.db.getMultiworld('live').userIds, []);
+  assert.equal(ctx.db.getPlayer('user-1'), null);
+  // no option with only a running multiworld active -> registered, but NOT joined
+  const out = await handleCommand('register', mk(ctx, {}));
+  assert.match(out, /Registered world \*\*Alice\*\*/);
+  assert.doesNotMatch(out, /joined/);
+  assert.deepEqual(ctx.db.getMultiworld('live').userIds, []);
+  // a non-running multiworld is still joinable
+  ctx.db.setMultiworld('open', { name: 'open', status: 'setup', userIds: [] });
+  const out2 = await handleCommand('register', mk(ctx, { multiworld: 'open' }));
+  assert.match(out2, /joined multiworld \*\*open\*\*/);
+  assert.deepEqual(ctx.db.getMultiworld('open').userIds, ['user-1']);
+});
+
 test('upload-apworld validates zip magic and stores the file globally (not per mw)', async () => {
   const ctx = makeCtx();
   const zipBuf = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(100)]);
