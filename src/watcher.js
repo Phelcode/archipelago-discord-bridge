@@ -37,13 +37,16 @@ export async function pollRunningMultiworlds(config, db, apImpl, notify) {
     for (const { id, slots } of blocked) {
       const mine = sends.filter((s) => slots.includes(s.receiver));
       const prefs = db.getPreference(id);
-      const seen = Math.min(prefs.lastReceivedIndex?.[mw.name] || 0, mine.length);
+      const cursor = prefs.lastReceivedIndex?.[mw.name];
+      // No cursor yet (legacy db / first block): jump to the end of the log so
+      // a blocked player is not DM'd every historical send — only new ones.
+      const seen = cursor === undefined ? mine.length : Math.min(cursor, mine.length);
       for (const s of mine.slice(seen)) {
         await notify(id, `\ud83d\udd14 You are marked blocked — **${s.sender}** sent you **${s.item}** (found at ${s.location}) in multiworld **${mw.name}**${s.at ? ` — ${s.at}` : ''}.`).catch((err) => {
           console.error(`[watch] could not DM ${id}: ${err.message}`);
         });
       }
-      if ((prefs.lastReceivedIndex?.[mw.name] || 0) !== mine.length) {
+      if (cursor !== mine.length) {
         db.setPreference(id, 'lastReceivedIndex', { ...(prefs.lastReceivedIndex || {}), [mw.name]: mine.length });
       }
     }
