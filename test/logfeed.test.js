@@ -202,7 +202,7 @@ test('log feed announces once per channel and never replays the existing log on 
   assert.doesNotMatch(posted[1], /Tile 3|Tile 4/);
 });
 
-test('legacy logFeedOffset: 0 (from db migration) is treated as uninitialized — no replay of the old log', async () => {
+test('logFeedOffset: 0 is treated as uninitialized — no replay of the existing log', async () => {
   const { config, db } = makeEnv();
   db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [], logFeedOffset: 0 });
   writeLog(config, db.getMultiworld('g'), [SEND_A, SEND_B, SEND_A]);

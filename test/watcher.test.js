@@ -46,7 +46,7 @@ test('blocked players get a DM per new item send in the log; offset advances; no
   const dms = [];
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
   assert.equal(ap.calls.probe, 0, 'watcher never opens a websocket');
-  // no cursor yet (legacy db / first block): jump to end, DM nothing historical
+  // no cursor yet (first block): jump to end, DM nothing from earlier sends
   assert.equal(dms.length, 0);
   assert.equal(db.getPreference('u1').lastReceivedIndex.g, 1);
   assert.ok(db.getMultiworld('g').logOffset > 0);
@@ -80,7 +80,7 @@ test('games with no blocked players are not even read; non-running/dead games sk
   const dms = [];
   await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
   // u1 is blocked and in 'g' (running+alive), but has no cursor yet -> first
-  // tick only initializes the cursor (no DM replay of the historical send)
+  // tick only initializes the cursor (no DM replay of the earlier send)
   assert.equal(dms.length, 0);
   assert.equal(db.getPreference('u1').lastReceivedIndex.g, 1);
 
