@@ -84,10 +84,12 @@ test('parseConnectionEvents tracks real game joins/leaves, ignoring TextOnly pro
     '[MultiServer at 2026-01-02 03:03:00,000]: Notice (all): Bob (Team #1) has left the game. Client(0.6.9), [\'AP\'].',
     '[MultiServer at 2026-01-02 03:04:00,000]: Notice (all): Alice (Team #1) has stopped viewing the game. Client(0.6.9), [\'AP\', \'TextOnly\'].',
     'Notice (all): Carol (Team #2) playing ChecksFinder has joined. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:04:30,000]: Notice (all): Dave (Team #1) playing ChecksFinder has joined. Client(0.6.9), [\'AP\'].',
+    '[MultiServer at 2026-01-02 03:04:45,000]: Notice (all): Dave (Team #1) has stopped playing the game. Client(0.6.9), [\'AP\', \'TextOnly\'].',
     '[MultiServer at 2026-01-02 03:05:00,000]: (Team #1) Alice sent Map Bombs to Bob (Tile 3)',
   ].join('\n') + '\n');
   const connected = parseConnectionEvents(log);
-  assert.deepEqual([...connected].sort(), ['Alice', 'Carol']); // Bob left; Alice's TextOnly leave does not count
+  assert.deepEqual([...connected].sort(), ['Alice', 'Carol']); // Bob left; Dave stopped playing (TextOnly kept); Alice's TextOnly leave is a no-op
   assert.equal(parseConnectionEvents(path.join(dir, 'missing.log')), null);
   assert.deepEqual([...parseConnectionEventsText('no notices here\n')], []);
 });
