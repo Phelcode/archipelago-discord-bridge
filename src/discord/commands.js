@@ -553,6 +553,19 @@ export function multiworldSlots(db, mw) {
   return [...new Set(slots)];
 }
 
+// Slots used to bootstrap the probe daemon, which needs at least one known
+// slot name to open its first websocket: joined members first, then any
+// registered player, then the slots staged at generation time — so /stats,
+// /hints and /players keep working for a running multiworld even when nobody
+// is (or no longer is) joined.
+function probeSlots(ctx, mw) {
+  const joined = multiworldSlots(ctx.db, mw);
+  if (joined.length) return joined;
+  const registered = [...new Set(ctx.db.listWorlds().map((w) => w.slot))];
+  if (registered.length) return registered;
+  return ctx.ap.stagedSlotNames(ctx.config, mw);
+}
+
 // Resolves a player: option (slot name or @user mention) to that player's slot names.
 function slotsOfPlayer(ctx, opt) {
   const mention = String(opt).match(/^<@!?(\d+)>$/);
@@ -1035,7 +1048,7 @@ const handlers = {
       if (mw.status === 'running') {
         connected = ctx.ap.parseConnectionEvents(path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log'));
         try {
-          const ov = await ctx.ap.probe(ctx.config, mw, 'overview', null, 15000, multiworldSlots(ctx.db, mw));
+          const ov = await ctx.ap.probe(ctx.config, mw, 'overview', null, 15000, probeSlots(ctx, mw));
           live = new Map(ov.players.map((p) => [p.name, p.status]));
         } catch { live = null; } // server unreachable — just omit statuses
       }
@@ -1208,7 +1221,7 @@ const handlers = {
   async stats(ctx) {
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const probeResult = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, multiworldSlots(ctx.db, mw));
+    const probeResult = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, probeSlots(ctx, mw));
     // Real game connections from the server log's join/leave notices: the probe
     // daemon holds a TextOnly socket per slot, so the probe's datastorage
     // status shows every slot as connected even when only a text client is.
@@ -1222,7 +1235,7 @@ const handlers = {
     if (!player) throw new UserError('You must /register first.');
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
-    const slots = multiworldSlots(ctx.db, mw);
+    const slots = probeSlots(ctx, mw);
     const stats = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, slots);
     const me = stats.players.find((p) => p.name === player.slot);
     if (!me) throw new UserError(`Your slot "${player.slot}" was not found in the running multiworld.`);

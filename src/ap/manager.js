@@ -263,6 +263,18 @@ export function stagePlayers(config, db, mw) {
   return staged;
 }
 
+// Slot names staged at generation time (Players/<slot>.yaml) — the slots the
+// generated multiworld actually contains, even when nobody is joined anymore.
+export function stagedSlotNames(config, mw) {
+  try {
+    return fs.readdirSync(path.join(multiworldDir(config, mw), 'Players'))
+      .filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
+      .map((f) => f.replace(/\.ya?ml$/i, ''));
+  } catch {
+    return [];
+  }
+}
+
 export async function generateMultiworld(config, db, mw, seed) {
   ensureDirs(multiworldDir(config, mw));
   installApworlds(config, mw);

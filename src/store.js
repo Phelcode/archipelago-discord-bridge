@@ -75,6 +75,10 @@ export class Store {
     return p.slots.map((slot) => this.data.worlds[`${userId}:${slot}`]).filter(Boolean);
   }
 
+  listWorlds() {
+    return Object.values(this.data.worlds);
+  }
+
   findWorldBySlot(slot) {
     return Object.values(this.data.worlds).find((w) => w.slot === slot) || null;
   }
