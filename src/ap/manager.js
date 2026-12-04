@@ -476,7 +476,11 @@ export function parseConnectionEventsText(text) {
   const events = [];
   let m;
   while ((m = reJoin.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'playing', join: true });
-  while ((m = rePart.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'left', join: false });
+  // "left" and "stopped playing" end a real game connection (a goal-reached
+  // client that keeps a TextOnly socket for chat logs "stopped playing", not
+  // "left"); "stopped viewing/hinting/tracking" is a text-only socket and must
+  // not remove a real game connection the same slot may still hold.
+  while ((m = rePart.exec(text)) !== null) events.push({ i: m.index, name: m[1], real: m[2] === 'left' || m[2] === 'stopped playing', join: false });
   events.sort((a, b) => a.i - b.i);
   const connected = new Set();
   for (const e of events) {
