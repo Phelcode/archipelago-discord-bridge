@@ -19,6 +19,9 @@ const USER = 6;
 const multiworldOption = (required) => ({
   name: 'multiworld', description: 'Multiworld name', type: STRING, required,
 });
+const slotOption = {
+  name: 'slot', description: 'Which of your registered slots/worlds (default: your first)', type: STRING, required: false,
+};
 
 export const COMMAND_DEFINITIONS = [
   { name: 'commands', description: 'List all commands with a one-line summary' },
@@ -32,7 +35,7 @@ export const COMMAND_DEFINITIONS = [
   },
   {
     name: 'profile',
-    description: 'Show your role/registration; set reply visibility, blocked (item DM) status, re-send your files',
+    description: 'Show your role/registration; set reply visibility, re-send your files',
     options: [
       {
         name: 'responses',
@@ -45,22 +48,30 @@ export const COMMAND_DEFINITIONS = [
         ],
       },
       {
-        name: 'blocked',
-        description: 'Get a DM when someone sends you an item',
-        type: STRING,
-        required: false,
-        choices: [
-          { name: 'yes — DM me on incoming items', value: 'yes' },
-          { name: 'no — default, no DMs', value: 'no' },
-        ],
-      },
-      {
         name: 'files',
         description: 'Re-post your per-player files (e.g. Minecraft .apmc) in this channel for an active multiworld',
         type: BOOLEAN,
         required: false,
       },
       multiworldOption(false),
+    ],
+  },
+  {
+    name: 'block',
+    description: 'Get a DM when someone sends an item to one of your slots — optionally one multiworld/slot only',
+    options: [
+      {
+        name: 'blocked',
+        description: 'DM me on incoming items?',
+        type: STRING,
+        required: true,
+        choices: [
+          { name: 'yes — DM me on incoming items', value: 'yes' },
+          { name: 'no — stop the DMs', value: 'no' },
+        ],
+      },
+      multiworldOption(false),
+      slotOption,
     ],
   },
   {
@@ -125,7 +136,7 @@ export const COMMAND_DEFINITIONS = [
       },
     ],
   },
-  { name: 'hints', description: 'Show your hints (if hints are enabled)', options: [multiworldOption(false)] },
+  { name: 'hints', description: 'Show your hints (if hints are enabled)', options: [slotOption, multiworldOption(false)] },
   {
     name: 'spoiler',
     description: 'Search the multiworld spoiler (unfound matches, ranked by similarity)',
@@ -145,6 +156,7 @@ export const COMMAND_DEFINITIONS = [
     name: 'received',
     description: 'Items sent to you in a multiworld (what was unlocked for you, by whom, when)',
     options: [
+      slotOption,
       multiworldOption(false),
       {
         name: 'scope', description: 'Which items to show', type: STRING, required: false,
@@ -336,6 +348,7 @@ export const PERMISSIONS = {
   register: 'all',
   unregister: 'all',
   profile: 'all',
+  block: 'all',
   manage: 'host',
   option: 'host',
   players: 'all',
@@ -350,7 +363,7 @@ export const PERMISSIONS = {
   received: 'all',
 };
 
-export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'hints', 'app-admin', 'received']);
+export const EPHEMERAL_COMMANDS = new Set(['register', 'unregister', 'profile', 'block', 'hints', 'app-admin', 'received']);
 
 // Modals (components v2: File Upload type 19 / Text Input type 4 inside a Label).
 export const MODAL_REGISTER = 'bridge_register';
@@ -458,7 +471,8 @@ export const COMMAND_SUMMARIES = {
   glossary: 'Archipelago terms used here (multiworld, world, slot, seed, room, yaml, apworld, check, hint, release)',
   register: 'Register a world/slot (upload your .yaml in the form); repeat for more; multiworld: auto-joins it',
   unregister: 'Remove one registered world (world: required if you have several); with a single world, removes it',
-  profile: 'Your role/registration; set private/public replies, blocked (item DMs), re-send your per-player files (files: yes)',
+  profile: 'Your role/registration; set private/public replies, re-send your per-player files (files: yes)',
+  block: 'DM you when someone sends an item to your slot — /block blocked: yes [multiworld:] [slot:]',
   manage: '[host] Manage a player on the server (form: action release/collect/alias/hint/send/send-location)',
   option: '[host] Set a server option (AP console /option, e.g. hint_cost)',
   players: 'List registered players (🔒 = blocked), ; multiworld: lists its slots with live status',
@@ -467,9 +481,9 @@ export const COMMAND_SUMMARIES = {
   multiworld: '[host] Start/stop/delete a multiworld (action: start|stop|delete, start takes port:)',
   status: 'Multiworlds and server status (active by default; scope: finished|all)',
   stats: 'Checks found/total per slot, or multiworld-wide totals with view: multiworld',
-  hints: 'Your hints (if hints are enabled)',
+  hints: 'Your hints for one slot (slot: option, default your first world; if hints are enabled)',
   spoiler: 'Search the spoiler for unfound matches, ranked; map:true adds the full requirement chain (fewest-checks match), depth:N limits hops (host-only unless public spoilers)',
-  received: 'Items sent to you (what/who/when) — new since last check by default, scope: all for the full list',
+  received: 'Items sent to your slot(s) (slot: option to pick one) — new since last check by default, scope: all for the full list',
   'app-admin': '[owner, app DM only] App settings form: command guilds, log channel, host roles',
 };
 
@@ -564,6 +578,19 @@ function probeSlots(ctx, mw) {
   const registered = [...new Set(ctx.db.listWorlds().map((w) => w.slot))];
   if (registered.length) return registered;
   return ctx.ap.stagedSlotNames(ctx.config, mw);
+}
+
+// The caller's own slot: the slot: option if given (must be one of their
+// registered worlds), else their first registered world.
+function mySlot(ctx) {
+  const player = ctx.db.getPlayer(ctx.userId);
+  if (!player) throw new UserError('You must /register first.');
+  const opt = ctx.options.slot;
+  if (!opt) return { player, slot: player.slot };
+  if (!player.slots.includes(opt)) {
+    throw new UserError(`You have no world/slot named "${opt}". Your slots: ${player.slots.join(', ')}.`);
+  }
+  return { player, slot: opt };
 }
 
 // Resolves a player: option (slot name or @user mention) to that player's slot names.
@@ -717,6 +744,15 @@ function formatGameStats(mw, probeResult) {
   return lines.join('\n');
 }
 
+// Human-readable blocked state: global flag, or the per-multiworld slot map.
+function blockedSummary(db, userId) {
+  const pref = db.getPreference(userId);
+  if (pref.blocked === true) return 'yes — all your slots in every multiworld';
+  const entries = Object.entries(pref.blockedSlots || {});
+  if (!entries.length) return 'no (default)';
+  return `yes — ${entries.map(([mw, slots]) => `**${mw}**: ${slots.join(', ')}`).join('; ')}`;
+}
+
 // Marks everything received so far as seen in every running multiworld, so
 // enabling blocked DMs never replays old sends.
 function snapshotReceived(ctx) {
@@ -763,7 +799,7 @@ const handlers = {
         '**Playing**',
         '1. `/register [multiworld:]` — upload a yaml per world (slot); repeat to add more worlds. With `multiworld:` you also join that multiworld',
         '2. `/stats` — watch progress (view: multiworld for totals); `/hints`, `/received` — your hints and items',
-        '3. `/profile blocked: yes` — get a DM when someone sends you an item',
+        '3. `/block blocked: yes` — get a DM when someone sends you an item (optionally one multiworld/slot)',
         '4. `/profile files: yes` — re-post your per-player files (e.g. .apmc) here if you lost them',
       );
     } else {
@@ -772,7 +808,7 @@ const handlers = {
         'To play: `/register multiworld: <name>` — upload a yaml (one per world/slot; repeat for more) and join in one step.',
       );
     }
-    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies and blocked (item DMs).');
+    lines.push('', '`/commands` lists everything; `/profile` sets private vs public replies, `/block` toggles item DMs.');
     return lines.join('\n');
   },
 
@@ -791,7 +827,7 @@ const handlers = {
       '• **Check / location** — a place to look; checking it sends the item found there to its owner. `/stats` shows found/total per slot.',
       '• **Hint** — a pointer to where an item is (see `/hints`; costs hint points).',
       '• **Release** — send out all remaining items of a slot (`/manage` with action: release, like AP `!release`).',
-      '• **Blocked** — `/profile blocked: yes` makes the bridge DM you when someone sends you an item.',
+      '\u2022 **Blocked** \u2014 `/block blocked: yes` makes the bridge DM you when someone sends you an item (optionally `multiworld:`/`slot:` only).',
       '',
       'Roles in this app: **owner** (`DISCORD_OWNER_ID`), **host** (assigned by the owner via `/app-admin`), **player** (registered), **spectator** (everyone).',
     ].join('\n');
@@ -891,20 +927,11 @@ const handlers = {
     const role = roleOf(ctx.db, ctx.config, ctx.userId);
     const player = ctx.db.getPlayer(ctx.userId);
     const responses = ctx.options.responses;
-    const blockedOpt = ctx.options.blocked;
     const notes = [];
     if (responses !== undefined && responses !== null) {
       if (!['private', 'public'].includes(responses)) throw new UserError('responses must be "private" or "public".');
       ctx.db.setPreference(ctx.userId, 'privateResponses', responses === 'private');
       notes.push(`Replies to your commands are now **${responses === 'private' ? 'private (only you can see them)' : 'public (everyone can see them)'}**.`);
-    }
-    if (blockedOpt !== undefined && blockedOpt !== null) {
-      if (!['yes', 'no'].includes(blockedOpt)) throw new UserError('blocked must be "yes" or "no".');
-      ctx.db.setPreference(ctx.userId, 'blocked', blockedOpt === 'yes');
-      if (blockedOpt === 'yes') snapshotReceived(ctx); // only DM for items from now on
-      notes.push(blockedOpt === 'yes'
-        ? 'You are now marked **blocked**: you get a DM only for items sent to you from now on (nothing already received is re-sent).'
-        : 'You are now **unblocked** (the default): no DMs for incoming items.');
     }
     if (ctx.options.files) {
       let targets = ctx.db.listMultiworlds().filter((m) => ACTIVE_STATUSES.has(m.status) && userIdsOf(m).includes(ctx.userId));
@@ -932,7 +959,6 @@ const handlers = {
         }
       }
     }
-    const blocked = Boolean(ctx.db.getPreference(ctx.userId).blocked);
     const current = ctx.db.getPreference(ctx.userId).privateResponses
       ? 'private (only you can see them)'
       : 'public (everyone can see them) — default';
@@ -941,22 +967,64 @@ const handlers = {
       `Role: **${role}**`,
       player ? `Registered worlds: ${ctx.db.getWorlds(ctx.userId).map((w) => `**${w.slot}** (${w.game})`).join(', ')}` : 'Not registered — use /register (you can register several worlds, each with its own yaml)',
       `Replies to your commands: **${current}** — change with \`/profile responses: private|public\``,
-      `Blocked (DM when someone sends you an item): **${blocked ? 'yes' : 'no (default)'}** — change with \`/profile blocked: yes|no\``,
+      `Blocked (DM when someone sends you an item): **${blockedSummary(ctx.db, ctx.userId)}** — change with \`/block blocked: yes|no [multiworld:] [slot:]\``,
       'Per-player files (e.g. Minecraft .apmc): re-post yours in this channel with `/profile files: yes [multiworld: <name>]`',
       ...notes.map((n) => `✅ ${n}`),
     ].filter(Boolean).join('\n');
   },
 
+  // /block blocked: yes|no [multiworld:] [slot:] — without multiworld: it
+  // toggles the global blocked flag; with multiworld: (and optional slot:) it
+  // sets/clears per-multiworld slot entries in the blockedSlots map.
+  async block(ctx) {
+    const opt = ctx.options.blocked;
+    if (!['yes', 'no'].includes(opt)) throw new UserError('blocked must be "yes" or "no".');
+    const want = opt === 'yes';
+    if (!ctx.options.multiworld) {
+      ctx.db.setPreference(ctx.userId, 'blocked', want);
+      if (!want) ctx.db.setPreference(ctx.userId, 'blockedSlots', {});
+      if (want) snapshotReceived(ctx); // only DM for items from now on
+      return want
+        ? 'You are now marked **blocked** in every multiworld: you get a DM only for items sent to you from now on (nothing already received is re-sent).'
+        : 'You are now **unblocked** (the default): no DMs for incoming items.';
+    }
+    const mw = resolveMultiworld(ctx, ctx.options.multiworld);
+    if (!userIdsOf(mw).includes(ctx.userId)) throw new UserError(`You are not in multiworld **${mw.name}** — join it with /register multiworld: ${mw.name} first.`);
+    const player = ctx.db.getPlayer(ctx.userId);
+    let slots = player.slots;
+    if (ctx.options.slot) {
+      if (!slots.includes(ctx.options.slot)) {
+        throw new UserError(`You have no world/slot named "${ctx.options.slot}". Your slots: ${slots.join(', ')}.`);
+      }
+      slots = [ctx.options.slot];
+    }
+    const prefs = ctx.db.getPreference(ctx.userId);
+    const blockedSlots = { ...(prefs.blockedSlots || {}) };
+    if (want) {
+      blockedSlots[mw.name] = [...new Set([...(blockedSlots[mw.name] || []), ...slots])];
+      snapshotReceived(ctx);
+    } else if (ctx.options.slot) {
+      blockedSlots[mw.name] = (blockedSlots[mw.name] || []).filter((s2) => s2 !== ctx.options.slot);
+      if (!blockedSlots[mw.name].length) delete blockedSlots[mw.name];
+    } else {
+      delete blockedSlots[mw.name];
+    }
+    ctx.db.setPreference(ctx.userId, 'blockedSlots', blockedSlots);
+    const scope = ctx.options.slot ? `slot **${ctx.options.slot}**` : 'all your slots';
+    return want
+      ? `You are now marked **blocked** for ${scope} in multiworld **${mw.name}**: DMs only for items sent from now on.`
+      : `**Unblocked** ${scope} in multiworld **${mw.name}**.`;
+  },
+
 
   async received(ctx) {
-    const player = ctx.db.getPlayer(ctx.userId);
-    if (!player) throw new UserError('You must /register first.');
+    const { slot } = mySlot(ctx);
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
     // Log-based: the MultiServer log records every item send with a
     // timestamp, so no websocket connection (and no join/leave notice).
     const logFile = path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log');
-    const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot);
+    const mySlots = ctx.options.slot ? [slot] : ctx.db.getWorlds(ctx.userId).map((w) => w.slot);
     const mine = ctx.ap.parseItemSends(logFile).filter((s) => mySlots.includes(s.receiver));
     const prefs = ctx.db.getPreference(ctx.userId);
     const seen = prefs.lastReceivedIndex?.[mw.name] || 0;
@@ -1039,7 +1107,10 @@ const handlers = {
 
 
   async players(ctx) {
-    const blockedTag = (userId) => (ctx.db.getPreference(userId).blocked ? ' 🔒 blocked' : '');
+    const blockedTag = (userId) => {
+      const pref = ctx.db.getPreference(userId);
+      return (pref.blocked === true || Object.keys(pref.blockedSlots || {}).length) ? ' 🔒 blocked' : '';
+    };
     if (ctx.options.multiworld) {
       const mw = resolveMultiworld(ctx, ctx.options.multiworld);
       const lines = [`**Players in "${mw.name}" (${userIdsOf(mw).length}):**`];
@@ -1068,7 +1139,8 @@ const handlers = {
               online = live && live.has(world.slot) ? ` — ${statusName(live.get(world.slot))}` : '';
             }
           }
-          lines.push(`• <@${userId}> — slot **${world.slot}** (${world.game})${blockedTag(userId)}${online}`);
+          const slotBlocked = ctx.db.blockedSlotsIn(userId, mw).includes(world.slot) ? ' 🔒 blocked' : '';
+          lines.push(`• <@${userId}> — slot **${world.slot}** (${world.game})${slotBlocked}${online}`);
         }
       }
       if (!lines[1]) lines.push(`(none yet — players use /register multiworld: ${mw.name})`);
@@ -1235,18 +1307,17 @@ const handlers = {
 
   async hints(ctx) {
     if (!ctx.config.hintsEnabled) throw new UserError('Hints are disabled on this bridge (HINTS_ENABLED=false).');
-    const player = ctx.db.getPlayer(ctx.userId);
-    if (!player) throw new UserError('You must /register first.');
+    const { slot: mySlotName } = mySlot(ctx);
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
     const slots = probeSlots(ctx, mw);
     const stats = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, slots);
-    const me = stats.players.find((p) => p.name === player.slot);
-    if (!me) throw new UserError(`Your slot "${player.slot}" was not found in the running multiworld.`);
+    const me = stats.players.find((p) => p.name === mySlotName);
+    if (!me) throw new UserError(`Your slot "${mySlotName}" was not found in the running multiworld.`);
     const probeResult = await ctx.ap.probe(ctx.config, mw, 'hints', me.slot, 30000, slots);
     const hints = probeResult.hints?.[me.slot] || [];
-    if (!hints.length) return `No hints for **${player.slot}** in multiworld **${mw.name}** yet.`;
-    const lines = [`**Hints for ${player.slot}** (multiworld ${mw.name}):`];
+    if (!hints.length) return `No hints for **${mySlotName}** in multiworld **${mw.name}** yet.`;
+    const lines = [`**Hints for ${mySlotName}** (multiworld ${mw.name}):`];
     for (const h of hints) {
       lines.push(`• ${h.found ? '✅' : '🔎'} **${h.item}** is at **${h.location}** in ${h.finding_player_name}'s world${h.entrance ? ` (${h.entrance})` : ''}`);
     }

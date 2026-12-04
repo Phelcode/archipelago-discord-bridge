@@ -66,6 +66,29 @@ test('blocked players get a DM per new item send in the log; offset advances; no
   assert.equal(dms.length, 1);
 });
 
+test('per-slot blocked (blockedSlots) DMs only for the blocked slot, not the others', async () => {
+  const { config, db } = makeEnv();
+  db.setPlayer('u1', { slot: 'Alice', game: 'G' });
+  db.setPlayer('u1', { slot: 'Alice2', game: 'G' });
+  db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['u1'] });
+  // only Alice2 is blocked in g (e.g. set via /block blocked: yes multiworld: g slot: Alice2)
+  db.setPreference('u1', 'blockedSlots', { g: ['Alice2'] });
+  const SEND_ALICE2 = '[MultiServer at 2026-01-02 03:07:00,000]: (Team #1) Bob sent Geo to Alice2 (Tile 7)';
+  writeLog(config, db.getMultiworld('g'), [SEND_ALICE, SEND_ALICE2]);
+  const ap = apStub();
+  const dms = [];
+  await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
+  // first block: jump to end of log, no DMs for earlier sends
+  assert.equal(dms.length, 0);
+  // new send to the blocked slot -> DM; new send to the unblocked slot -> no DM
+  const logFile = path.join(multiworldDir(config, db.getMultiworld('g')), 'server.log');
+  fs.appendFileSync(logFile, SEND_ALICE_2 + '\n' + SEND_ALICE2 + '\n');
+  await pollRunningMultiworlds(config, db, ap, async (uid, text) => { dms.push([uid, text]); });
+  assert.equal(dms.length, 1);
+  assert.match(dms[0][1], /Geo/);
+  assert.doesNotMatch(dms[0][1], /Progressive Sword/);
+});
+
 test('games with no blocked players are not even read; non-running/dead games skipped', async () => {
   const { config, db } = makeEnv();
   db.setPlayer('u1', { slot: 'Alice', game: 'G' });

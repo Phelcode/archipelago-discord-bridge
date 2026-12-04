@@ -354,6 +354,65 @@ test('hints resolves the player slot before probing hints mode (daemon requires 
   assert.equal(calls[1].slot, 2);
 });
 
+test('/hints slot: <name> picks that registered slot instead of the first world', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  ctx.db.setPlayer('user-1', { slot: 'AliceHK', game: 'HollowKnight' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'], apworlds: [] });
+  const calls = [];
+  ctx.ap = {
+    ...realAp,
+    async probe(config, mw, mode, slot) {
+      calls.push({ mode, slot });
+      return {
+        room: {},
+        players: [
+          { slot: 2, name: 'Alice', game: 'ChecksFinder', checked: [], missing_count: 25, total: 25, hint_points: 0, status: 20 },
+          { slot: 3, name: 'AliceHK', game: 'HollowKnight', checked: [], missing_count: 46, total: 46, hint_points: 0, status: 20 },
+        ],
+        hints: { 3: [{ item: 'Mothwing Cloak', location: 'Fungal Wastes lever', finding_player_name: 'Bob', found: false, entrance: '' }] },
+      };
+    },
+  };
+  // default: first world
+  let out = await handleCommand('hints', ctx);
+  assert.match(out, /\*\*Alice\*\*/);
+  assert.doesNotMatch(out, /Mothwing Cloak/);
+  // slot: picks the other one
+  ctx.options = { slot: 'AliceHK' };
+  out = await handleCommand('hints', ctx);
+  assert.match(out, /Hints for AliceHK/);
+  assert.match(out, /Mothwing Cloak/);
+  assert.equal(calls.at(-1).slot, 3);
+  // unknown slot -> error listing your slots
+  ctx.options = { slot: 'Nope' };
+  await assert.rejects(() => handleCommand('hints', ctx), /no world\/slot named "Nope".*Alice, AliceHK/);
+});
+
+test('/received slot: <name> lists only that slot\'s items', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  ctx.db.setPlayer('user-1', { slot: 'AliceHK', game: 'HollowKnight' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
+  const logDir = realAp.multiworldDir(ctx.config, ctx.db.getMultiworld('g'));
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, 'server.log'), [
+    '[MultiServer at 2026-01-02 03:04:05,678]: (Team #1) Bob sent Map Bombs to Alice (Tile 3)',
+    '[MultiServer at 2026-01-02 03:05:00,000]: (Team #1) Bob sent Mantis Claw to AliceHK (Crossroads bench)',
+    '',
+  ].join('\n'));
+  ctx.options = { multiworld: 'g', scope: 'all' };
+  let out = await handleCommand('received', ctx);
+  assert.match(out, /Map Bombs/);
+  assert.match(out, /Mantis Claw/);
+  assert.match(out, /your slots \(Alice, AliceHK\)/);
+  ctx.options = { multiworld: 'g', scope: 'all', slot: 'AliceHK' };
+  out = await handleCommand('received', ctx);
+  assert.match(out, /Mantis Claw/);
+  assert.doesNotMatch(out, /Map Bombs/);
+  assert.match(out, /your slots \(AliceHK\)/);
+});
+
 test('command without multiworld option and several non-running multiworlds picks one instead of crashing', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
@@ -533,26 +592,65 @@ test('received reads item sends from the server log (what/who/when); new by defa
   await assert.rejects(() => handleCommand('received', ctx), /not running/);
 });
 
-test('/profile blocked: yes|no toggles the blocked preference and profile shows it', async () => {
+test('/block blocked: yes|no toggles the global blocked preference and /profile shows it', async () => {
   const ctx = makeCtx();
   let out = await handleCommand('profile', ctx);
   assert.match(out, /Blocked \(DM when someone sends you an item\): \*\*no \(default\)\*\*/);
   ctx.options = { blocked: 'yes' };
-  out = await handleCommand('profile', ctx);
+  out = await handleCommand('block', ctx);
   assert.match(out, /blocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
   ctx.options = {};
   out = await handleCommand('profile', ctx);
-  assert.match(out, /Blocked.*\*\*yes\*\*/);
+  assert.match(out, /Blocked.*all your slots in every multiworld/);
   ctx.options = { blocked: 'no' };
-  out = await handleCommand('profile', ctx);
+  out = await handleCommand('block', ctx);
   assert.match(out, /unblocked/);
   assert.equal(ctx.db.getPreference('user-1').blocked, false);
   ctx.options = { blocked: 'maybe' };
-  await assert.rejects(() => handleCommand('profile', ctx), /blocked must be/);
+  await assert.rejects(() => handleCommand('block', ctx), /blocked must be/);
 });
 
-test('/profile blocked: yes snapshots the received cursor so only items sent from now on are DM\'d', async () => {
+test('/block blocked: yes multiworld: <name> slot: <slot> sets per-slot entries only', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'G' });
+  ctx.db.setPlayer('user-1', { slot: 'Alice2', game: 'H' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
+  ctx.db.setMultiworld('h', { name: 'h', status: 'setup', userIds: ['user-1'] });
+
+  // not in the multiworld -> error
+  ctx.db.setMultiworld('other', { name: 'other', status: 'setup', userIds: [] });
+  ctx.options = { blocked: 'yes', multiworld: 'other' };
+  await assert.rejects(() => handleCommand('block', ctx), /not in multiworld/);
+
+  // unknown slot -> error
+  ctx.options = { blocked: 'yes', multiworld: 'g', slot: 'Nope' };
+  await assert.rejects(() => handleCommand('block', ctx), /no world\/slot named "Nope"/);
+
+  // one slot in one multiworld
+  ctx.options = { blocked: 'yes', multiworld: 'g', slot: 'Alice2' };
+  let out = await handleCommand('block', ctx);
+  assert.match(out, /slot \*\*Alice2\*\* in multiworld \*\*g\*\*/);
+  assert.deepEqual(ctx.db.getPreference('user-1').blockedSlots, { g: ['Alice2'] });
+  assert.equal(ctx.db.getPreference('user-1').blocked, undefined);
+
+  // whole multiworld (all my slots there)
+  ctx.options = { blocked: 'yes', multiworld: 'h' };
+  out = await handleCommand('block', ctx);
+  assert.deepEqual(ctx.db.getPreference('user-1').blockedSlots, { g: ['Alice2'], h: ['Alice', 'Alice2'] });
+
+  // unblock one slot
+  ctx.options = { blocked: 'no', multiworld: 'g', slot: 'Alice2' };
+  out = await handleCommand('block', ctx);
+  assert.deepEqual(ctx.db.getPreference('user-1').blockedSlots, { h: ['Alice', 'Alice2'] });
+
+  // profile shows the per-multiworld summary
+  ctx.options = {};
+  out = await handleCommand('profile', ctx);
+  assert.match(out, /\*\*h\*\*: Alice, Alice2/);
+});
+
+test('/block blocked: yes snapshots the received cursor so only items sent from now on are DM\'d', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
   ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1'] });
@@ -565,7 +663,7 @@ test('/profile blocked: yes snapshots the received cursor so only items sent fro
     '',
   ].join('\n'));
   ctx.options = { blocked: 'yes' };
-  const out = await handleCommand('profile', ctx);
+  const out = await handleCommand('block', ctx);
   assert.match(out, /from now on/);
   assert.equal(ctx.db.getPreference('user-1').blocked, true);
   // everything already sent to Alice is marked seen (sends BY Alice don't count)
