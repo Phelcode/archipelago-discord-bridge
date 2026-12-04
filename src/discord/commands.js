@@ -660,14 +660,15 @@ function validateApworld(filename, buffer) {
   }
 }
 
-function formatStats(config, mw, probeResult) {
+function formatStats(config, mw, probeResult, connected = null) {
   const room = probeResult.room || {};
   const lines = [
     `**Stats for "${mw.name}"**${room.seed_name ? ` (seed ${room.seed_name})` : ''} — server on ${config.publicHost}:${mw.port}`,
   ];
   for (const p of probeResult.players) {
     const pct = p.total > 0 ? Math.round((p.checked.length / p.total) * 100) : 0;
-    lines.push(`• **${p.name}** (${p.game}): ${p.checked.length}/${p.total} checks (${pct}%), ${statusName(p.status)}, ${p.hint_points} hint points`);
+    const status = connected && !connected.has(p.name) ? 'offline' : statusName(p.status);
+    lines.push(`• **${p.name}** (${p.game}): ${p.checked.length}/${p.total} checks (${pct}%), ${status}, ${p.hint_points} hint points`);
   }
   if (!probeResult.players.length) lines.push('No player slots found.');
   return lines.join('\n');
@@ -1208,7 +1209,11 @@ const handlers = {
     const mw = resolveMultiworld(ctx, ctx.options.multiworld);
     if (mw.status !== 'running') throw new UserError(`Multiworld **${mw.name}** is not running (status: ${mw.status}).`);
     const probeResult = await ctx.ap.probe(ctx.config, mw, 'stats', null, 30000, multiworldSlots(ctx.db, mw));
-    return ctx.options.view === 'multiworld' ? formatGameStats(mw, probeResult) : formatStats(ctx.config, mw, probeResult);
+    // Real game connections from the server log's join/leave notices: the probe
+    // daemon holds a TextOnly socket per slot, so the probe's datastorage
+    // status shows every slot as connected even when only a text client is.
+    const connected = ctx.ap.parseConnectionEvents(path.join(ctx.ap.multiworldDir(ctx.config, mw), 'server.log'));
+    return ctx.options.view === 'multiworld' ? formatGameStats(mw, probeResult) : formatStats(ctx.config, mw, probeResult, connected);
   },
 
   async hints(ctx) {

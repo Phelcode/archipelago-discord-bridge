@@ -227,6 +227,37 @@ test('stats renders probe output per player', async () => {
   assert.match(out, /ap\.example\.com:39001/);
 });
 
+test('/stats shows offline for slots with only a text client connected (probe status stays set via the TextOnly socket)', async () => {
+  const ctx = makeCtx();
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  ctx.db.setPlayer('user-2', { slot: 'Bob', game: 'ChecksFinder' });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: ['user-1', 'user-2'], apworlds: [] });
+  const logDir = realAp.multiworldDir(ctx.config, ctx.db.getMultiworld('g'));
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, 'server.log'), [
+    'Notice (all): Bob (Team #1) playing ChecksFinder has joined.',
+    'Notice (all): Alice (Team #1) viewing ChecksFinder has joined.',
+    '',
+  ].join('\n'));
+  ctx.ap = {
+    ...realAp,
+    async probe() {
+      return {
+        room: { seed_name: '123', games: ['ChecksFinder'] },
+        players: [
+          { slot: 1, name: 'Bob', game: 'ChecksFinder', checked: [], total: 25, hint_points: 0, status: 20 },
+          { slot: 2, name: 'Alice', game: 'ChecksFinder', checked: [], total: 25, hint_points: 0, status: 5 },
+        ],
+        hints: {},
+      };
+    },
+  };
+  ctx.options = { multiworld: 'g' };
+  const out = await handleCommand('stats', ctx);
+  assert.match(out, /\*\*Bob\*\* \(ChecksFinder\): 0\/25 checks \(0%\), playing/);
+  assert.match(out, /\*\*Alice\*\* \(ChecksFinder\): 0\/25 checks \(0%\), offline/);
+});
+
 test('/stats view: multiworld aggregates gamewide numbers', async () => {
   const ctx = makeCtx();
   ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
