@@ -151,9 +151,11 @@ test('ensureApRequirements pip-installs the requirements file into the AP venv, 
 
 test('requirements-ap.txt covers the world-load deps seen as ModuleNotFoundError in server logs', () => {
   const req = fs.readFileSync(apRequirementsPath(), 'utf8');
-  for (const pkg of ['requests', 'setuptools', 'cryptography', 'pyevermizer', 'zilliandomizer']) {
+  for (const pkg of ['requests', 'setuptools', 'cryptography', 'pyevermizer']) {
     assert.match(req, new RegExp(`^${pkg}$`, 'm'), `requirements-ap.txt missing ${pkg}`);
   }
+  // zilliandomizer is not on PyPI, so it must be a pinned git+https direct reference
+  assert.match(req, /^zilliandomizer @ git\+https:\/\/github\.com\/beauxq\/zilliandomizer@[0-9a-f]{40}#\d/m, 'requirements-ap.txt missing pinned zilliandomizer git reference');
 });
 
 test('extractPlayerFiles pulls root-level output files from an AP zip (any entry but spoiler/hints/multidata), parsing AP_<seed>_P<n>_<player> names', () => {
