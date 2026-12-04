@@ -24,4 +24,6 @@ requests
 setuptools
 cryptography
 pyevermizer
-zilliandomizer
+# Not on PyPI ("No matching distribution found"); pin the same commit
+# upstream Archipelago's worlds/zillion/requirements.txt installs (0.6.8/main).
+zilliandomizer @ git+https://github.com/beauxq/zilliandomizer@96d9a20f8278cee64bb4db859fbd874e0f332d36#0.9.1
