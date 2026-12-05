@@ -43,8 +43,9 @@ Roles are assigned by Discord ID:
   points, gamewide totals and hints. Worlds that ship a per-player file in the
   seed zip (e.g. Minecraft's `.apmc`) get it **posted in the channel the `/multiworld action: start`
   was run in**, with each player mentioned (posted, not DM'd, so it also works
-  for users who never opened a DM with the app); the same happens when a
-  player `/register`s into an already-generated multiworld.
+  for users who never opened a DM with the app) — all relevant files are dumped
+  at start, since they only exist after generation; `/profile files: yes`
+  re-sends yours any time.
 
 ## Setup
 
@@ -136,7 +137,7 @@ Roles are assigned by Discord ID:
 - `/commands` — every command on its own line with a one-line summary
 - `/glossary` — Archipelago terms used in this app (multiworld, world, slot, seed, room/server, yaml, apworld, check, hint, release, blocked)
 - `/help` — short step-by-step intro for your role: hosts get create/host a multiworld (incl. `/upload-apworld`), players get register (upload a yaml per world, joins via multiworld:), spectators get what they can view
-- `/register [multiworld:]` — register a world/slot (always opens a modal with a file-upload field for your `.yaml` + optional slot-name field). Repeat to register more worlds (one yaml each); with `multiworld:` you join that multiworld in the same step (if it's already generated, your per-player seed file — e.g. `.apmc` — is posted in the channel)
+- `/register [multiworld:]` — register a world/slot (always opens a modal with a file-upload field for your `.yaml` + optional slot-name field). Repeat to register more worlds (one yaml each); with `multiworld:` you join that multiworld in the same step (per-player seed files like `.apmc` are posted in the channel when the multiworld is started; `/profile files: yes` re-sends yours)
 - `/unregister [world:]` — removes one world/yaml (`world:` required if you have several); releases the removed slot(s) in running multiworlds you're in (`!release`), and when no worlds remain, leaves all multiworlds. `/profile [responses:]`, `/players [multiworld:]` (for a running multiworld, also shows each slot's live status: offline, or ready/playing/goal reached for slots whose game client is currently connected — read from the join/leave notices in the server log, since the probe daemon's held-open TextOnly sockets would otherwise make every slot look connected)
 - `/manage` — [host] manage a player on the running server; always opens a form: `player` (slot name or @user), `action` (`release`, `collect`, `alias`, `hint`, `send`, `send-location`), optional `argument` (alias/item/location/hint target — required for alias/hint/send/send-location), optional `amount` (send only, 1–100 → AP `/send_multiple`), optional `multiworld`. Maps to the AP console verbs `/release`, `/collect`, `/alias`, `/hint`, `/send`, `/send_multiple`, `/send_location`. `hint` is disabled with `HINTS_ENABLED=false`
 - `/option option: value: [multiworld:]` — [host] set a server option (AP console `/option`, e.g. `hint_cost`, `release_mode`)
