@@ -828,6 +828,16 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   for (const id of ['player', 'action', 'argument', 'amount', 'multiworld']) {
     assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has ${id}`);
   }
+
+  // with multiworlds present, the multiworld field is a dropdown (select, type 3)
+  const db2 = new Store(path.join(makeConfig().dataDir, 'db.json'));
+  db2.setMultiworld('alpha', { name: 'alpha', status: 'setup', userIds: [] });
+  db2.setMultiworld('beta', { name: 'beta', status: 'running', userIds: [] });
+  const pl2 = manageModal({ db: db2 }).toJSON();
+  const mwSel = pl2.components.find((c) => c.component.custom_id === 'multiworld');
+  assert.equal(mwSel.component.type, 3);
+  assert.deepEqual(mwSel.component.options.map((o) => o.value), ['alpha', 'beta']);
+  assert.equal(mwSel.component.required, false);
 });
 
 test('command names avoid the built-in /me and include commands + help', () => {

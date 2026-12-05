@@ -60,7 +60,7 @@ function chat(name, { options = [], userId = 'user-1', guildId = 'guild-1', atta
   });
 }
 
-function modal(customId, { fieldTypes = {}, textValues = {}, uploadedFiles = {}, userId = 'user-1', guildId = 'guild-1' } = {}) {
+function modal(customId, { fieldTypes = {}, textValues = {}, uploadedFiles = {}, selectValues = {}, userId = 'user-1', guildId = 'guild-1' } = {}) {
   return baseInteraction('modal', {
     customId,
     user: { id: userId, username: 'tester' },
@@ -69,6 +69,7 @@ function modal(customId, { fieldTypes = {}, textValues = {}, uploadedFiles = {},
       fields: new Map(Object.entries(fieldTypes)),
       getUploadedFiles: (id) => uploadedFiles[id],
       getTextInputValue: (id) => textValues[id],
+      getStringSelectValues: (id) => selectValues[id] || [],
     },
   });
 }
@@ -232,6 +233,21 @@ test('setup-multiworld modal submit creates the game for a host', async () => {
   assert.deepEqual(calls.deferReply, [{}]);
   assert.match(calls.editReply[0], /Created multiworld \*\*my-game\*\*/);
   assert.equal(db.getMultiworld('my-game').password, 'pw');
+});
+
+test('manage modal: multiworld select (dropdown) value is read and used to resolve the multiworld', async () => {
+  const { db, dispatch } = setup();
+  db.addHost('host-1');
+  db.setMultiworld('g', { name: 'g', status: 'running', port: 39001, userIds: [] });
+  const { interaction, calls } = modal(MODAL_MANAGE, {
+    userId: 'host-1',
+    fieldTypes: { player: { type: 4 }, action: { type: 4 }, multiworld: { type: 3 } },
+    textValues: { player: 'Alice', action: 'release' },
+    selectValues: { multiworld: ['does-not-exist'] },
+  });
+  await dispatch(interaction);
+  assert.equal(calls.deferReply.length, 1);
+  assert.match(calls.editReply[0], /Unknown multiworld "does-not-exist"/);
 });
 
 test('/manage opens a modal for hosts, not for others', async () => {

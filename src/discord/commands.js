@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { ModalBuilder, LabelBuilder, FileUploadBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ModalBuilder, LabelBuilder, FileUploadBuilder, TextInputBuilder, TextInputStyle, StringSelectMenuBuilder } from 'discord.js';
 import { roleOf, canHost, isOwner } from './permissions.js';
 import { userIdsOf } from '../store.js';
 import * as ap from '../ap/manager.js';
@@ -392,6 +392,19 @@ const textField = (customId, labelText, { required = true, maxLength = 100, desc
   return label.setTextInputComponent(input);
 };
 
+// Dropdown field for modals (select menus are allowed in modals); Discord
+// caps select options at 25.
+const selectField = (customId, labelText, options, { required = true, description, placeholder } = {}) => {
+  const label = new LabelBuilder().setLabel(labelText);
+  if (description) label.setDescription(description);
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(customId)
+    .setRequired(required)
+    .addOptions(options.slice(0, 25).map((v) => ({ label: v, value: v })));
+  if (placeholder) menu.setPlaceholder(placeholder);
+  return label.setStringSelectMenuComponent(menu);
+};
+
 export function registerModal() {
   return new ModalBuilder()
     .setCustomId(MODAL_REGISTER)
@@ -441,7 +454,13 @@ export function appAdminModal(current = {}) {
     );
 }
 
-export function manageModal() {
+export function manageModal({ db } = {}) {
+  // Multiworld as a dropdown of the existing multiworlds; a select needs at
+  // least one option, so with none set up we fall back to a free-text field.
+  const names = (db?.listMultiworlds?.() || []).map((m) => m.name);
+  const multiworldField = names.length
+    ? selectField('multiworld', 'Multiworld (optional)', names, { required: false, placeholder: 'Pick a multiworld' })
+    : textField('multiworld', 'Multiworld (optional)', { required: false });
   return new ModalBuilder()
     .setCustomId(MODAL_MANAGE)
     .setTitle('Manage player')
@@ -450,7 +469,7 @@ export function manageModal() {
       textField('action', 'Action', { description: 'One of: release, collect, alias, hint, send, send-location' }),
       textField('argument', 'Argument (optional)', { required: false, description: 'Alias / item / location / hint target, per action' }),
       textField('amount', 'Amount (optional; send only, 1-100)', { required: false }),
-      textField('multiworld', 'Multiworld (optional)', { required: false }),
+      multiworldField,
     );
 }
 

@@ -79,6 +79,9 @@ function interactionToCtx(interaction, { config, db, download, client }) {
           : [];
       } else if (field.type === 4) {
         fields[customId] = interaction.fields.getTextInputValue(customId);
+      } else if (field.type === 3) {
+        // string select menu inside a modal label
+        fields[customId] = interaction.fields.getStringSelectValues?.(customId)?.[0] ?? null;
       }
     }
     ctx.modal = { fields, files };
