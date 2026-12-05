@@ -203,11 +203,10 @@ test('/register cannot join a multiworld that is already running (slots are fixe
   await assert.rejects(() => handleCommand('register', mk(ctx, { multiworld: 'live' })), /already in play/);
   assert.deepEqual(ctx.db.getMultiworld('live').userIds, []);
   assert.equal(ctx.db.getPlayer('user-1'), null);
-  // no option with only a running multiworld active -> registered, but NOT joined
-  const out = await handleCommand('register', mk(ctx, {}));
-  assert.match(out, /Registered world \*\*Alice\*\*/);
-  assert.doesNotMatch(out, /joined/);
+  // no option with only a running multiworld existing -> registration is closed outright
+  await assert.rejects(() => handleCommand('register', mk(ctx, {})), /Registration is closed/);
   assert.deepEqual(ctx.db.getMultiworld('live').userIds, []);
+  assert.equal(ctx.db.getPlayer('user-1'), null);
   // a non-running multiworld is still joinable
   ctx.db.setMultiworld('open', { name: 'open', status: 'setup', userIds: [] });
   const out2 = await handleCommand('register', mk(ctx, { multiworld: 'open' }));
@@ -229,10 +228,8 @@ test('/register cannot join a multiworld that has started (generating/generated)
   await assert.rejects(() => handleCommand('register', mk(ctx, { multiworld: 'gen' })), /already in play/);
   assert.deepEqual(ctx.db.getMultiworld('gen').userIds, []);
   assert.equal(ctx.db.getPlayer('user-1'), null);
-  // no option with only a generated multiworld -> registered, but NOT joined
-  const out = await handleCommand('register', mk(ctx, {}));
-  assert.match(out, /Registered world \*\*Alice\*\*/);
-  assert.doesNotMatch(out, /joined/);
+  // no option with only a generated multiworld existing -> registration is closed outright
+  await assert.rejects(() => handleCommand('register', mk(ctx, {})), /Registration is closed/);
   assert.deepEqual(ctx.db.getMultiworld('gen').userIds, []);
   // a game mid-generation is closed too
   ctx.db.setMultiworld('busy', { name: 'busy', status: 'generating', userIds: [] });
@@ -245,10 +242,10 @@ test('/register cannot join a multiworld that has started (generating/generated)
   assert.deepEqual(ctx.db.getMultiworld('open').userIds, ['user-1']);
 });
 
-test('setup-multiworld stores hint_cost and /start applies it on the server console', async () => {
+test('setup-multiworld stores hint_cost from the form and /start applies it on the server console', async () => {
   const ctx = makeCtx({ userId: 'host-1' });
   ctx.db.addHost('host-1');
-  ctx.options = { name: 'Hint Game', hint_cost: 20 };
+  ctx.modal = { fields: { name: 'Hint Game', hint_cost: '20' }, files: {} };
   const out = await handleCommand('setup-multiworld', ctx);
   assert.match(out, /hint-game/);
   assert.match(out, /hint cost \*\*20%\*\*/);
@@ -284,12 +281,31 @@ test('setup-multiworld defaults hint_cost to null and rejects invalid values', a
   assert.doesNotMatch(out, /hint cost/);
   assert.equal(ctx.db.getMultiworld('plain').hintCost, null);
 
-  for (const bad of [101, -1, 'abc']) {
+  for (const bad of ['101', '-1', 'abc']) {
     const c = makeCtx({ userId: 'host-1' });
     c.db.addHost('host-1');
-    c.options = { name: 'g', hint_cost: bad };
+    c.modal = { fields: { name: 'g', hint_cost: bad }, files: {} };
     await assert.rejects(() => handleCommand('setup-multiworld', c), /0 and 100/);
   }
+});
+
+test('setup-multiworld takes spoilers from the command line (host default, public allowed)', async () => {
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  ctx.options = { name: 'g1' };
+  await handleCommand('setup-multiworld', ctx);
+  assert.equal(ctx.db.getMultiworld('g1').spoilerAccess, 'host');
+
+  const c2 = makeCtx({ userId: 'host-1' });
+  c2.db.addHost('host-1');
+  c2.options = { name: 'g2', spoilers: 'public' };
+  await handleCommand('setup-multiworld', c2);
+  assert.equal(c2.db.getMultiworld('g2').spoilerAccess, 'public');
+
+  const c3 = makeCtx({ userId: 'host-1' });
+  c3.db.addHost('host-1');
+  c3.options = { name: 'g3', spoilers: 'everyone' };
+  await assert.rejects(() => handleCommand('setup-multiworld', c3), /host.*public/);
 });
 
 test('upload-apworld validates zip magic and stores the file globally (not per mw)', async () => {
@@ -893,6 +909,9 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'admin_password'));
   assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'seed'));
+  assert.ok(setup.components.some((c) => c.component.type === 4 && c.component.custom_id === 'hint_cost'));
+  assert.ok(!setup.components.some((c) => c.component.custom_id === 'spoilers'), 'spoilers moved to the command line');
+  assert.ok(setup.components.length <= 5, 'modal stays within Discord\'s 5-field limit');
 
   const admin = appAdminModal().toJSON();
   assert.equal(admin.custom_id, 'bridge_app_admin');

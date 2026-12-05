@@ -93,7 +93,16 @@ export const COMMAND_DEFINITIONS = [
     name: 'setup-multiworld',
     description: '[host] Create a new multiworld (opens a form)',
     options: [
-      { name: 'hint_cost', description: 'Hint cost as % of a check (0-100, optional; applied when the server starts)', type: INTEGER, required: false },
+      {
+        name: 'spoilers',
+        description: 'Spoiler access for this multiworld (default: host)',
+        type: STRING,
+        required: false,
+        choices: [
+          { name: 'host — only hosts/owner can /spoiler', value: 'host' },
+          { name: 'public — everyone can /spoiler', value: 'public' },
+        ],
+      },
     ],
   },
   { name: 'upload-apworld', description: '[host] Upload a custom .apworld file (usable in every multiworld; opens an upload form)', options: [] },
@@ -439,7 +448,7 @@ export function setupGameModal() {
       textField('password', 'Join password (optional)', { required: false }),
       textField('admin_password', 'Admin password (optional)', { required: false }),
       textField('seed', 'Seed (optional, random if empty)', { required: false, maxLength: 20 }),
-      textField('spoilers', 'Spoiler access (optional)', { required: false, description: 'host (default) or public — public lets everyone /spoiler search' }),
+      textField('hint_cost', 'Hint cost (optional)', { required: false, description: 'percent of a check each hint costs, 0-100 (empty = the games\' default)' }),
     );
 }
 
@@ -537,6 +546,9 @@ export function statusName(status) {
 }
 
 function joinMultiworld(ctx, mw) {
+  if (mw.status !== 'setup') {
+    throw new UserError(`Multiworld **${mw.name}** is already in play (status: ${mw.status}) — its slots are fixed at generation, so you can't join it.`);
+  }
   mw.userIds = mw.userIds || [];
   if (!mw.userIds.includes(ctx.userId)) mw.userIds.push(ctx.userId);
   ctx.db.setMultiworld(mw.name, mw);
@@ -827,7 +839,7 @@ const handlers = {
     if (canHost(ctx.db, ctx.config, ctx.userId)) {
       lines.push(
         '**Hosting a multiworld**',
-        '1. `/setup-multiworld` — create the multiworld (form: name, optional join + admin passwords, optional seed)',
+        '1. `/setup-multiworld` — create the multiworld (form: name, optional join + admin passwords, optional seed, optional hint cost; spoilers: on the command line)',
         '2. Players `/register multiworld: <name>` (one yaml per world/slot)',
         '3. Optional: `/upload-apworld` — add a custom AP world package (.apworld, usable in every multiworld)',
         '4. `/multiworld multiworld: <name> action: start` — generates the multiworld if needed and starts the server',
@@ -881,6 +893,13 @@ const handlers = {
     if (targetMultiworld && targetMultiworld.status !== 'setup') {
       throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (status: ${targetMultiworld.status}) — its slots are fixed at generation, so you can't join it. Join a multiworld before the host starts it.`);
     }
+    // Without an explicit multiworld:, registration needs at least one game
+    // still in setup — once every existing game has started, registration is closed.
+    const all = ctx.db.listMultiworlds();
+    const open = all.filter((m) => m.status === 'setup');
+    if (!targetMultiworld && open.length === 0 && all.length > 0) {
+      throw new UserError(`Registration is closed — every existing multiworld has already started (slots are fixed at generation). Wait for the host to create the next game with /setup-multiworld.`);
+    }
     const att = ctx.attachments.yaml || ctx.modal?.files?.yaml?.[0];
     if (!att) throw new UserError('Attach a .yaml file in the form.');
     if (!/\.ya?ml$/i.test(att.filename)) throw new UserError(`"${att.filename}" is not a .yaml file.`);
@@ -895,7 +914,7 @@ const handlers = {
     const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot).join(', ');
     let target = targetMultiworld;
     // only multiworlds still in setup accept joins — once started, their slots are fixed
-    const active = ctx.db.listMultiworlds().filter((m) => m.status === 'setup');
+    const active = open;
     if (!target && active.length === 1) target = active[0];
     if (!target) {
       return `Registered world **${slot}** (${game}). Your worlds: ${mySlots}.`
