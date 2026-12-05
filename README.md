@@ -134,7 +134,7 @@ Roles are assigned by Discord ID:
 
 ## Commands
 
-Every `multiworld:` option is a dropdown of the currently existing multiworlds (autocomplete, filtered as you type).
+`multiworld:` options are dropdowns of the currently existing multiworlds, and `slot:`/`world:` options are dropdowns of your registered slots (autocomplete, filtered as you type). The `/manage` form uses dropdowns for player, action and multiworld where choices exist.
 
 - `/commands` — every command on its own line with a one-line summary
 - `/glossary` — Archipelago terms used in this app (multiworld, world, slot, seed, room/server, yaml, apworld, check, hint, release, blocked)

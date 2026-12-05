@@ -74,6 +74,29 @@ function modal(customId, { fieldTypes = {}, textValues = {}, uploadedFiles = {},
   });
 }
 
+test('autocomplete on slot:/world: lists the user\'s registered slots', async () => {
+  const { db, dispatch } = setup();
+  db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  db.setPlayer('user-1', { slot: 'Alice2', game: 'ChecksFinder' });
+  db.setPlayer('user-2', { slot: 'Bob', game: 'ChecksFinder' });
+  const run = async (name, value) => {
+    const calls = { respond: [] };
+    const interaction = {
+      user: { id: 'user-1', username: 'tester' },
+      isAutocomplete() { return true; },
+      options: { getFocused: () => ({ name, value }) },
+      respond: async (c) => { calls.respond.push(c); },
+    };
+    await dispatch(interaction);
+    return calls.respond[0];
+  };
+  assert.deepEqual(await run('slot', ''), [
+    { name: 'Alice', value: 'Alice' },
+    { name: 'Alice2', value: 'Alice2' },
+  ]);
+  assert.deepEqual(await run('world', 'alice2'), [{ name: 'Alice2', value: 'Alice2' }]);
+});
+
 test('autocomplete on the multiworld option lists current multiworlds, filtered by the typed text', async () => {
   const { db, dispatch } = setup();
   db.setMultiworld('alpha', { name: 'alpha', status: 'setup', userIds: [] });

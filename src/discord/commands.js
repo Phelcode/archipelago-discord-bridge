@@ -20,7 +20,7 @@ const multiworldOption = (required) => ({
   name: 'multiworld', description: 'Multiworld (pick from the dropdown)', type: STRING, required, autocomplete: true,
 });
 const slotOption = {
-  name: 'slot', description: 'Which of your registered slots/worlds (default: your first)', type: STRING, required: false,
+  name: 'slot', description: 'Which of your registered slots/worlds (dropdown; default: your first)', type: STRING, required: false, autocomplete: true,
 };
 
 export const COMMAND_DEFINITIONS = [
@@ -31,7 +31,7 @@ export const COMMAND_DEFINITIONS = [
     {
     name: 'unregister',
     description: 'Remove a registered world and its yaml; with several worlds, world: is required',
-    options: [{ name: 'world', description: 'Slot name of the world to remove (required if you have several)', type: STRING, required: false }],
+    options: [{ name: 'world', description: 'Slot name of the world to remove (dropdown of your worlds; required if you have several)', type: STRING, required: false, autocomplete: true }],
   },
   {
     name: 'profile',
@@ -455,18 +455,25 @@ export function appAdminModal(current = {}) {
 }
 
 export function manageModal({ db } = {}) {
-  // Multiworld as a dropdown of the existing multiworlds; a select needs at
-  // least one option, so with none set up we fall back to a free-text field.
+  // Dropdowns where a fixed/known set of choices exists; a select needs at
+  // least one option, so we fall back to free text when there is nothing to
+  // pick from.
   const names = (db?.listMultiworlds?.() || []).map((m) => m.name);
   const multiworldField = names.length
     ? selectField('multiworld', 'Multiworld (optional)', names, { required: false, placeholder: 'Pick a multiworld' })
     : textField('multiworld', 'Multiworld (optional)', { required: false });
+  const actions = ['release', 'collect', 'alias', 'hint', 'send', 'send-location'];
+  const actionField = selectField('action', 'Action', actions, { placeholder: 'Pick an action', description: 'release/collect/alias/hint/send/send-location' });
+  const slots = [...new Set(Object.values(db?.data?.worlds || {}).map((w) => w.slot))];
+  const playerField = slots.length
+    ? selectField('player', 'Player (slot)', slots, { placeholder: 'Pick a player', description: 'Slot name (was also: @user mention)' })
+    : textField('player', 'Player (slot name or @user)');
   return new ModalBuilder()
     .setCustomId(MODAL_MANAGE)
     .setTitle('Manage player')
     .addLabelComponents(
-      textField('player', 'Player (slot name or @user)'),
-      textField('action', 'Action', { description: 'One of: release, collect, alias, hint, send, send-location' }),
+      playerField,
+      actionField,
       textField('argument', 'Argument (optional)', { required: false, description: 'Alias / item / location / hint target, per action' }),
       textField('amount', 'Amount (optional; send only, 1-100)', { required: false }),
       multiworldField,

@@ -825,19 +825,27 @@ test('modal builders produce file-upload (type 19) and text (type 4) components 
 
   const pl = manageModal().toJSON();
   assert.equal(pl.custom_id, 'bridge_manage');
-  for (const id of ['player', 'action', 'argument', 'amount', 'multiworld']) {
-    assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has ${id}`);
+  for (const id of ['player', 'argument', 'amount', 'multiworld']) {
+    assert.ok(pl.components.some((c) => c.component.type === 4 && c.component.custom_id === id), `player modal has text field ${id}`);
   }
+  const actSel0 = pl.components.find((c) => c.component.custom_id === 'action');
+  assert.equal(actSel0.component.type, 3); // action is always a dropdown of the fixed actions
+  assert.deepEqual(actSel0.component.options.map((o) => o.value), ['release', 'collect', 'alias', 'hint', 'send', 'send-location']);
 
-  // with multiworlds present, the multiworld field is a dropdown (select, type 3)
+  // with multiworlds/players present, those fields are dropdowns too (select, type 3)
   const db2 = new Store(path.join(makeConfig().dataDir, 'db.json'));
   db2.setMultiworld('alpha', { name: 'alpha', status: 'setup', userIds: [] });
   db2.setMultiworld('beta', { name: 'beta', status: 'running', userIds: [] });
+  db2.setPlayer('u1', { slot: 'Alice', game: 'Minecraft' });
+  db2.setPlayer('u2', { slot: 'Bob', game: 'ChecksFinder' });
   const pl2 = manageModal({ db: db2 }).toJSON();
   const mwSel = pl2.components.find((c) => c.component.custom_id === 'multiworld');
   assert.equal(mwSel.component.type, 3);
   assert.deepEqual(mwSel.component.options.map((o) => o.value), ['alpha', 'beta']);
   assert.equal(mwSel.component.required, false);
+  const playerSel = pl2.components.find((c) => c.component.custom_id === 'player');
+  assert.equal(playerSel.component.type, 3);
+  assert.deepEqual(playerSel.component.options.map((o) => o.value), ['Alice', 'Bob']);
 });
 
 test('command names avoid the built-in /me and include commands + help', () => {
