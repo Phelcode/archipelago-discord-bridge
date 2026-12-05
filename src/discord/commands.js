@@ -870,7 +870,7 @@ const handlers = {
   async register(ctx) {
     const targetMultiworld = ctx.options.multiworld ? resolveMultiworld(ctx, ctx.options.multiworld) : null;
     if (targetMultiworld?.status === 'running') {
-      throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (running) — its slots were fixed when it was generated, so you can't join it anymore. Join a multiworld before the host starts it.`);
+      throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (running) — its slots are fixed at generation, so you can't join it. Join a multiworld before the host starts it.`);
     }
     const att = ctx.attachments.yaml || ctx.modal?.files?.yaml?.[0];
     if (!att) throw new UserError('Attach a .yaml file in the form.');
