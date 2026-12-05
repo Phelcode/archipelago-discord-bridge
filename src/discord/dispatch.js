@@ -155,6 +155,23 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
       return;
     }
 
+    if (interaction.isAutocomplete?.()) {
+      // dropdown choices for the multiworld: option = current multiworlds
+      const focused = interaction.options?.getFocused?.(true);
+      if (focused?.name === 'multiworld') {
+        const q = String(focused.value || '').toLowerCase();
+        const choices = db.listMultiworlds()
+          .map((m) => m.name)
+          .filter((n) => !q || n.toLowerCase().includes(q))
+          .slice(0, 25) // Discord caps choices at 25
+          .map((n) => ({ name: n, value: n }));
+        await interaction.respond(choices);
+      } else {
+        await interaction.respond([]);
+      }
+      return;
+    }
+
     if (!interaction.isChatInputCommand?.()) return; // ignore component interactions etc.
     const name = interaction.commandName;
     const perm = PERMISSIONS[name] || 'all';

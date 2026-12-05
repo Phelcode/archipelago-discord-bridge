@@ -17,7 +17,7 @@ const BOOLEAN = 5;
 const USER = 6;
 
 const multiworldOption = (required) => ({
-  name: 'multiworld', description: 'Multiworld name', type: STRING, required,
+  name: 'multiworld', description: 'Multiworld (pick from the dropdown)', type: STRING, required, autocomplete: true,
 });
 const slotOption = {
   name: 'slot', description: 'Which of your registered slots/worlds (default: your first)', type: STRING, required: false,

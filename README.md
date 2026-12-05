@@ -134,6 +134,8 @@ Roles are assigned by Discord ID:
 
 ## Commands
 
+Every `multiworld:` option is a dropdown of the currently existing multiworlds (autocomplete, filtered as you type).
+
 - `/commands` — every command on its own line with a one-line summary
 - `/glossary` — Archipelago terms used in this app (multiworld, world, slot, seed, room/server, yaml, apworld, check, hint, release, blocked)
 - `/help` — short step-by-step intro for your role: hosts get create/host a multiworld (incl. `/upload-apworld`), players get register (upload a yaml per world, joins via multiworld:), spectators get what they can view
