@@ -89,7 +89,13 @@ export const COMMAND_DEFINITIONS = [
     ],
   },
   { name: 'players', description: 'List registered players and their worlds; with multiworld: the slots in it (incl. live status)', options: [multiworldOption(false)] },
-  { name: 'setup-multiworld', description: '[host] Create a new multiworld (opens a form)', options: [] },
+  {
+    name: 'setup-multiworld',
+    description: '[host] Create a new multiworld (opens a form)',
+    options: [
+      { name: 'hint_cost', description: 'Hint cost as % of a check (0-100, optional; applied when the server starts)', type: INTEGER, required: false },
+    ],
+  },
   { name: 'upload-apworld', description: '[host] Upload a custom .apworld file (usable in every multiworld; opens an upload form)', options: [] },
   {
     name: 'multiworld',
@@ -869,8 +875,11 @@ const handlers = {
 
   async register(ctx) {
     const targetMultiworld = ctx.options.multiworld ? resolveMultiworld(ctx, ctx.options.multiworld) : null;
-    if (targetMultiworld?.status === 'running') {
-      throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (running) — its slots are fixed at generation, so you can't join it. Join a multiworld before the host starts it.`);
+    // Registration is closed once a game starts: from the moment the host
+    // starts it (generating/generated/running), its slots are fixed at
+    // generation and no one can join anymore.
+    if (targetMultiworld && targetMultiworld.status !== 'setup') {
+      throw new UserError(`Multiworld **${targetMultiworld.name}** is already in play (status: ${targetMultiworld.status}) — its slots are fixed at generation, so you can't join it. Join a multiworld before the host starts it.`);
     }
     const att = ctx.attachments.yaml || ctx.modal?.files?.yaml?.[0];
     if (!att) throw new UserError('Attach a .yaml file in the form.');
@@ -885,8 +894,8 @@ const handlers = {
     ctx.db.setPlayer(ctx.userId, { slot, game });
     const mySlots = ctx.db.getWorlds(ctx.userId).map((w) => w.slot).join(', ');
     let target = targetMultiworld;
-    // a running multiworld is already in play — its slots are fixed, no joining
-    const active = ctx.db.listMultiworlds().filter((m) => ACTIVE_STATUSES.has(m.status) && m.status !== 'running');
+    // only multiworlds still in setup accept joins — once started, their slots are fixed
+    const active = ctx.db.listMultiworlds().filter((m) => m.status === 'setup');
     if (!target && active.length === 1) target = active[0];
     if (!target) {
       return `Registered world **${slot}** (${game}). Your worlds: ${mySlots}.`
@@ -1197,6 +1206,13 @@ const handlers = {
     const spoilerAccess = spoilersRaw || 'host';
     const seedRaw = String(ctx.options.seed ?? ctx.modal?.fields?.seed ?? '').trim();
     if (seedRaw !== '' && !Number.isInteger(Number(seedRaw))) throw new UserError('Seed must be an integer.');
+    const hintCostRaw = String(ctx.options.hint_cost ?? ctx.modal?.fields?.hint_cost ?? '').trim();
+    let hintCost = null;
+    if (hintCostRaw !== '') {
+      const n = Number(hintCostRaw);
+      if (!Number.isInteger(n) || n < 0 || n > 100) throw new UserError('hint_cost must be an integer between 0 and 100 (percent of a check per hint).');
+      hintCost = n;
+    }
     const slug = ctx.ap.slugify(name);
     if (ctx.db.getMultiworld(slug)) throw new UserError(`A game named "${name}" already exists.`);
     // A new multiworld resets player registrations and their uploaded
@@ -1217,6 +1233,7 @@ const handlers = {
       status: 'setup',
       userIds: [],
       requestedSeed: seedRaw || null,
+      hintCost,
       multidata: null,
       seed: null,
       seedNumber: null,
@@ -1225,7 +1242,7 @@ const handlers = {
       createdAt: new Date().toISOString(),
     };
     ctx.db.setMultiworld(slug, mw);
-    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again)${adminPassword ? '; admin password set (enables !admin; never shown again here)' : ''}. Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
+    return `Created multiworld **${slug}** (player registrations and yamls are reset — everyone must /register again)${adminPassword ? '; admin password set (enables !admin; never shown again here)' : ''}${hintCost !== null ? `; hint cost **${hintCost}%** of a check` : ''}. Next: players /register multiworld: ${slug} to join, hosts /upload-apworld, then /start — it generates the multiworld (seed ${seedRaw || 'random'}) and starts the server.`;
   },
 
   async 'upload-apworld'(ctx) {
@@ -1270,6 +1287,16 @@ const handlers = {
     mw.pid = pid;
     mw.startedAt = new Date().toISOString();
     ctx.db.setMultiworld(mw.name, mw);
+    let hintNote = null;
+    if (mw.hintCost !== null && mw.hintCost !== undefined) {
+      try {
+        const replies = await consoleFor(ctx, mw, `option hint_cost ${mw.hintCost}`);
+        hintNote = `Hint cost set to **${mw.hintCost}%** of a check.${serverReplies(replies)}`;
+      } catch (err) {
+        console.error(`[hint_cost] ${err.message}`);
+        hintNote = `Could not set hint cost to ${mw.hintCost}% (${err.message}) — set it with /option option: hint_cost value: ${mw.hintCost}.`;
+      }
+    }
     let fileNotes = [];
     try {
       fileNotes = await sendPlayerFiles(ctx, mw);
@@ -1278,6 +1305,7 @@ const handlers = {
     }
     return [
       gen ? `Generated multiworld for **${mw.name}** (seed ${mw.seedNumber}, id ${mw.seed}; players: ${gen.players.join(', ')}; spoiler: \`${mw.spoiler}\`).` : null,
+      hintNote,
       `Server for **${mw.name}** is running: \`${ctx.config.publicHost}:${port}\`${mw.password ? ' (password required)' : ' (no password)'}.`,
       `Seed: ${mw.seedNumber ?? mw.seed ?? '?'}, log: \`${logFile}\``,
       fileNotes.length ? `Player files posted in this channel:\n${fileNotes.map((n) => `• ${n}`).join('\n')}` : null,

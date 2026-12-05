@@ -215,6 +215,83 @@ test('/register cannot join a multiworld that is already running (slots are fixe
   assert.deepEqual(ctx.db.getMultiworld('open').userIds, ['user-1']);
 });
 
+test('/register cannot join a multiworld that has started (generating/generated); only setup games are open', async () => {
+  const yaml = 'name: Alice\ngame: ChecksFinder\nChecksFinder: {}\n';
+  const mk = (ctx, options) => makeCtx({
+    db: ctx.db, config: ctx.config,
+    options,
+    attachments: { yaml: { filename: 'a.yaml', size: yaml.length, url: 'u' } },
+    download: async () => Buffer.from(yaml),
+  });
+  const ctx = makeCtx();
+  ctx.db.setMultiworld('gen', { name: 'gen', status: 'generated', multidata: '/tmp/x.zip', userIds: [] });
+  // explicit multiworld: on a generated game -> rejected, nothing registered/joined
+  await assert.rejects(() => handleCommand('register', mk(ctx, { multiworld: 'gen' })), /already in play/);
+  assert.deepEqual(ctx.db.getMultiworld('gen').userIds, []);
+  assert.equal(ctx.db.getPlayer('user-1'), null);
+  // no option with only a generated multiworld -> registered, but NOT joined
+  const out = await handleCommand('register', mk(ctx, {}));
+  assert.match(out, /Registered world \*\*Alice\*\*/);
+  assert.doesNotMatch(out, /joined/);
+  assert.deepEqual(ctx.db.getMultiworld('gen').userIds, []);
+  // a game mid-generation is closed too
+  ctx.db.setMultiworld('busy', { name: 'busy', status: 'generating', userIds: [] });
+  await assert.rejects(() => handleCommand('register', mk(ctx, { multiworld: 'busy' })), /already in play/);
+  assert.deepEqual(ctx.db.getMultiworld('busy').userIds, []);
+  // a game still in setup remains joinable
+  ctx.db.setMultiworld('open', { name: 'open', status: 'setup', userIds: [] });
+  const out2 = await handleCommand('register', mk(ctx, { multiworld: 'open' }));
+  assert.match(out2, /joined multiworld \*\*open\*\*/);
+  assert.deepEqual(ctx.db.getMultiworld('open').userIds, ['user-1']);
+});
+
+test('setup-multiworld stores hint_cost and /start applies it on the server console', async () => {
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  ctx.options = { name: 'Hint Game', hint_cost: 20 };
+  const out = await handleCommand('setup-multiworld', ctx);
+  assert.match(out, /hint-game/);
+  assert.match(out, /hint cost \*\*20%\*\*/);
+  assert.equal(ctx.db.getMultiworld('hint-game').hintCost, 20);
+
+  const startCtx = makeCtx({ db: ctx.db, config: ctx.config, userId: 'host-1' });
+  startCtx.db.setPlayer('user-1', { slot: 'Alice', game: 'ChecksFinder' });
+  const g = startCtx.db.getMultiworld('hint-game');
+  g.userIds = ['user-1'];
+  startCtx.db.setMultiworld('hint-game', g);
+  const consoleCalls = [];
+  startCtx.ap = {
+    ...realAp,
+    async generateMultiworld() {
+      return { multidata: path.join(ctx.config.dataDir, 'x.zip'), spoiler: '/tmp/s.txt', seed: '1', seedNumber: 7, players: ['Alice'], log: '' };
+    },
+    startMultiworld: () => ({ pid: 123, logFile: '/tmp/log' }),
+    waitForPort: async () => true,
+    isServerProcessAlive: () => true,
+    consoleCommand: async (config, mw, cmd) => { consoleCalls.push(cmd); return { ok: true, replies: ['Set option hint_cost to 20'] }; },
+  };
+  const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { multiworld: 'hint-game', action: 'start' } }));
+  assert.deepEqual(consoleCalls, ['option hint_cost 20']);
+  assert.match(startOut, /Hint cost set to \*\*20%\*\*/);
+  assert.match(startOut, /Server: Set option hint_cost to 20/);
+});
+
+test('setup-multiworld defaults hint_cost to null and rejects invalid values', async () => {
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  ctx.options = { name: 'plain' };
+  const out = await handleCommand('setup-multiworld', ctx);
+  assert.doesNotMatch(out, /hint cost/);
+  assert.equal(ctx.db.getMultiworld('plain').hintCost, null);
+
+  for (const bad of [101, -1, 'abc']) {
+    const c = makeCtx({ userId: 'host-1' });
+    c.db.addHost('host-1');
+    c.options = { name: 'g', hint_cost: bad };
+    await assert.rejects(() => handleCommand('setup-multiworld', c), /0 and 100/);
+  }
+});
+
 test('upload-apworld validates zip magic and stores the file globally (not per mw)', async () => {
   const ctx = makeCtx();
   const zipBuf = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(100)]);
@@ -1014,7 +1091,7 @@ test('register does not post per-player files (they only exist after generation;
   ctx.db.addHost('host-1');
   const zip = path.join(ctx.config.dataDir, 'AP_5.zip');
   fs.writeFileSync(zip, buildZip([{ name: 'AP_5_P1_Alice.apmc', data: Buffer.from('apmc!') }]));
-  ctx.db.setMultiworld('g', { name: 'g', status: 'generated', multidata: zip, seed: '5', seedNumber: 5, userIds: [] });
+  ctx.db.setMultiworld('g', { name: 'g', status: 'setup', multidata: zip, seed: '5', seedNumber: 5, userIds: [] });
   const yaml = 'name: Alice\ngame: Minecraft\nMinecraft: {}\n';
   const playerCtx = makeCtx({
     db: ctx.db, config: ctx.config, userId: 'user-1',
