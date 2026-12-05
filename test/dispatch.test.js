@@ -73,6 +73,34 @@ function modal(customId, { fieldTypes = {}, textValues = {}, uploadedFiles = {},
   });
 }
 
+test('autocomplete on the multiworld option lists current multiworlds, filtered by the typed text', async () => {
+  const { db, dispatch } = setup();
+  db.setMultiworld('alpha', { name: 'alpha', status: 'setup', userIds: [] });
+  db.setMultiworld('beta', { name: 'beta', status: 'running', userIds: [] });
+  db.setMultiworld('alphabet-soup', { name: 'alphabet-soup', status: 'stopped', userIds: [] });
+  const run = async (value) => {
+    const calls = { respond: [] };
+    const interaction = {
+      user: { id: 'user-1', username: 'tester' },
+      isAutocomplete() { return true; },
+      options: { getFocused: () => ({ name: 'multiworld', value }) },
+      respond: async (c) => { calls.respond.push(c); },
+    };
+    await dispatch(interaction);
+    return calls.respond[0];
+  };
+  assert.deepEqual(await run(''), [
+    { name: 'alpha', value: 'alpha' },
+    { name: 'beta', value: 'beta' },
+    { name: 'alphabet-soup', value: 'alphabet-soup' },
+  ]);
+  assert.deepEqual(await run('alph'), [
+    { name: 'alpha', value: 'alpha' },
+    { name: 'alphabet-soup', value: 'alphabet-soup' },
+  ]);
+  assert.deepEqual(await run('zzz'), []);
+});
+
 test('chunkContent splits long messages on newlines under the limit', () => {
   const line = 'x'.repeat(100);
   const text = Array.from({ length: 40 }, () => line).join('\n');
