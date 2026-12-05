@@ -867,16 +867,10 @@ const handlers = {
         + (active.length > 1 ? ` ${active.length} multiworlds open for joining (${active.map((m) => m.name).join(', ')}) — re-run /register with multiworld: <name> to join one.` : '');
     }
     joinMultiworld(ctx, target);
-    let fileNote = '';
-    if (target.multidata && fs.existsSync(target.multidata)) {
-      try {
-        const notes = await sendPlayerFiles(ctx, target, ctx.userId);
-        if (notes.length) fileNote = ` ${notes.join('; ')}.`;
-      } catch (err) {
-        console.error(`[files] ${err.message}`);
-      }
-    }
-    return `Registered world **${slot}** (${game}) and joined multiworld **${target.name}** (your worlds there: ${mySlots}).${fileNote}`;
+    // Per-player files (e.g. .apmc) only exist once the multiworld is
+    // generated: they are dumped for everyone on /multiworld action: start
+    // and can be re-sent any time with /profile files: yes.
+    return `Registered world **${slot}** (${game}) and joined multiworld **${target.name}** (your worlds there: ${mySlots}). Your per-player file is posted in this channel when the multiworld is started (\`/profile files: yes\` re-sends it).`;
   },
 
   async unregister(ctx) {
