@@ -159,19 +159,17 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
     }
 
     if (interaction.isAutocomplete?.()) {
-      // dropdown choices for the multiworld: option = current multiworlds
+      // dropdown choices: multiworld: = current multiworlds; slot:/world: = the user's registered slots
       const focused = interaction.options?.getFocused?.(true);
-      if (focused?.name === 'multiworld') {
-        const q = String(focused.value || '').toLowerCase();
-        const choices = db.listMultiworlds()
-          .map((m) => m.name)
-          .filter((n) => !q || n.toLowerCase().includes(q))
-          .slice(0, 25) // Discord caps choices at 25
-          .map((n) => ({ name: n, value: n }));
-        await interaction.respond(choices);
-      } else {
-        await interaction.respond([]);
-      }
+      const q = String(focused?.value || '').toLowerCase();
+      let values = [];
+      if (focused?.name === 'multiworld') values = db.listMultiworlds().map((m) => m.name);
+      else if (focused?.name === 'slot' || focused?.name === 'world') values = db.getWorlds(userId).map((w) => w.slot);
+      const choices = values
+        .filter((n) => !q || n.toLowerCase().includes(q))
+        .slice(0, 25) // Discord caps choices at 25
+        .map((n) => ({ name: n, value: n }));
+      await interaction.respond(choices);
       return;
     }
 
