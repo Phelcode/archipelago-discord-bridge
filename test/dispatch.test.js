@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/store.js';
 import { createDispatcher, chunkContent } from '../src/discord/dispatch.js';
+import { buildZip } from './zip.js';
 import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_MANAGE } from '../src/discord/commands.js';
 
 function makeConfig(overrides = {}) {
@@ -390,6 +391,26 @@ test('unexpected interaction errors are also sent to the error reporter; UserErr
   assert.equal(reported.length, 1);
   assert.equal(reported[0][0], 'interaction');
   assert.equal(reported[0][1].message, 'boom');
+});
+
+test('per-player files work over DM: interaction.channel null falls back to fetching channelId', async () => {
+  const config = makeConfig();
+  const db = new Store(path.join(config.dataDir, 'db.json'));
+  const zip = path.join(config.dataDir, 'AP_9.zip');
+  fs.writeFileSync(zip, buildZip([{ name: 'AP_9_P1_Alice.apmc', data: Buffer.from('apmc!') }]));
+  db.setMultiworld('g', { name: 'g', status: 'running', multidata: zip, seed: '9', seedNumber: 9, userIds: ['user-1'] });
+  db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  const dmPosts = [];
+  const client = { channels: { fetch: async (id) => ({ send: async (p) => { dmPosts.push({ id, p }); return { attachments: new Map() }; } }) } };
+  const dispatch = createDispatcher({ config, db, client });
+  const { interaction, calls } = chat('profile', { options: [{ name: 'files', type: 5, value: true }] });
+  interaction.channel = null; // DM interactions can arrive without a channel object
+  interaction.channelId = 'dm-1';
+  await dispatch(interaction);
+  assert.equal(dmPosts.length, 1);
+  assert.equal(dmPosts[0].id, 'dm-1');
+  assert.equal(dmPosts[0].p.files[0].name, 'AP_9_P1_Alice.apmc');
+  assert.match(calls.editReply[0], /Re-posted your files for \*\*g\*\*/);
 });
 
 test('long replies are chunked: one editReply plus followUps', async () => {

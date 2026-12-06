@@ -55,16 +55,21 @@ export function chunkContent(text, max = 1900) {
 
 // Normalize a discord.js interaction into the plain ctx shape the handlers use.
 // postToChannel posts into the channel the interaction came from (used for
-// per-player files from the generated zip, e.g. Minecraft's .apmc — a DM
-// would fail for users who never opened a DM with the app).
+// per-player files from the generated zip, e.g. Minecraft's .apmc — in a
+// guild, DM-ing would fail for users who never opened a DM with the app).
+// In DMs interaction.channel can be null (user-installed app), so fall back
+// to fetching the channel by id, then to a DM with the invoking user.
 function interactionToCtx(interaction, { config, db, download, client, reportError }) {
   const userId = interaction.user?.id || interaction.member?.user?.id;
   const userName = interaction.user?.username || interaction.member?.user?.username || userId;
+  const sendTo = (channel) => (text, files) => channel.send(files?.length ? { content: text, files } : text);
+  let postToChannel = null;
+  if (interaction.channel) postToChannel = sendTo(interaction.channel);
+  else if (client && interaction.channelId) postToChannel = async (text, files) => sendTo(await client.channels.fetch(interaction.channelId))(text, files);
+  else if (client && userId) postToChannel = (text, files) => client.users.send(userId, files?.length ? { content: text, files } : text);
   const ctx = {
     config, db, userId, userName, download, client, reportError,
-    postToChannel: interaction.channel
-      ? (text, files) => interaction.channel.send(files?.length ? { content: text, files } : text)
-      : null,
+    postToChannel,
     options: {}, attachments: {}, subcommand: null, subOptions: {},
     modalCustomId: null, modal: null,
   };
