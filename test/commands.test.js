@@ -269,8 +269,9 @@ test('setup-multiworld stores hint_cost from the form and /start applies it on t
   };
   const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { multiworld: 'hint-game', action: 'start' } }));
   assert.deepEqual(consoleCalls, ['option hint_cost 20']);
-  assert.match(startOut, /Hint cost set to \*\*20%\*\*/);
-  assert.match(startOut, /Server: Set option hint_cost to 20/);
+  assert.match(startOut, /Hint cost: ..20%.. of a check/);
+  assert.match(startOut, /Server address: `ap.example.com:[0-9]+`/);
+  assert.match(startOut, /Players: Alice/);
 });
 
 test('setup-multiworld defaults hint_cost to null and rejects invalid values', async () => {
@@ -1003,8 +1004,8 @@ test('setup-multiworld modal stores name/password/seed; /start generates then ru
   startCtx.options = { game: 'modal-game' };
   const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } }));
   assert.equal(generatedWith, 424242);
-  assert.match(startOut, /Generated multiworld/);
-  assert.match(startOut, /running/);
+  assert.match(startOut, /Server address: `ap.example.com:[0-9]+`/);
+  assert.match(startOut, /Players: Alice/);
   assert.equal(startCtx.db.getMultiworld('modal-game').status, 'running');
   assert.equal(startCtx.db.getMultiworld('modal-game').seedNumber, 424242);
 
@@ -1034,7 +1035,7 @@ test('/multiworld action: start reuses an existing generation', async () => {
   ctx.options = { multiworld: 'g' };
   const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.equal(genCalled, false);
-  assert.match(out, /running/);
+  assert.match(out, /Server address: `ap.example.com:[0-9]+`/);
   assert.doesNotMatch(out, /Generated multiworld/);
 });
 
@@ -1072,8 +1073,7 @@ test('/multiworld action: start posts each member their per-player file from the
   };
   ctx.options = { multiworld: 'g' };
   const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
-  assert.match(out, /Player files posted in this channel/);
-  assert.ok(out.includes(url), 'start reply should link the dumped file');
+  assert.doesNotMatch(out, /Player files posted/); // files are posted to the channel, not listed in the reply
   assert.equal(posts.length, 1);
   assert.match(posts[0].text, /Player files for multiworld \*\*g\*\*/);
   assert.match(posts[0].text, /<@user-1>/);
@@ -1100,7 +1100,7 @@ test('/multiworld action: start with a zip that has no player files (or a broken
   };
   ctx.options = { multiworld: 'g' };
   const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
-  assert.match(out, /running/);
+  assert.match(out, /Server address: `ap.example.com:[0-9]+`/);
   assert.doesNotMatch(out, /Player files posted/);
   assert.equal(posts.length, 0);
 });
