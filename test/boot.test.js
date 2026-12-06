@@ -98,6 +98,21 @@ test('startMultiworld throwing marks the game stopped', async () => {
   assert.equal(db.getMultiworld('g').status, 'stopped');
 });
 
+test('boot restart failures are also passed to the error reporter', async () => {
+  const { config, db } = makeEnv();
+  const zip = makeZip(config);
+  db.setMultiworld('g', { name: 'g', status: 'running', multidata: zip, userIds: [] });
+  const ap = apStub({
+    startMultiworld: () => { throw new Error('boom'); },
+  });
+  const reported = [];
+  await restartRunningMultiworlds(config, db, ap, async (scope, err) => { reported.push([scope, err]); });
+  assert.equal(db.getMultiworld('g').status, 'stopped');
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0][0], 'boot');
+  assert.equal(reported[0][1].message, 'boom');
+});
+
 test('busy or taken ports are skipped when picking the restart port', async () => {
   const { config, db } = makeEnv();
   const zip = makeZip(config);

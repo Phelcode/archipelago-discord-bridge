@@ -673,6 +673,7 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
     files = ctx.ap.extractPlayerFiles(mw.multidata, path.join(ctx.ap.multiworldDir(ctx.config, mw), 'player-files'));
   } catch (err) {
     console.error(`[files] could not extract player files from ${mw.multidata}: ${err.message}`);
+    await ctx.reportError?.('files', err);
     return notes;
   }
   // zip entries are named AP_<seed>_P<n>_<playerName>.<ext>; the player name
@@ -707,6 +708,7 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
       for (const a of msg?.attachments?.values?.() ?? []) if (a?.url) postedUrls.set(a.name, a.url);
     } catch (err) {
       console.error(`[files] posting player files failed: ${err.message}`);
+      await ctx.reportError?.('files', err);
       notes.push(`could not post player files (${err.message})`);
     }
   }
@@ -1011,6 +1013,7 @@ const handlers = {
             : `No per-player files found for you in **${mw.name}** (only some games, e.g. Minecraft, produce them).`);
         } catch (err) {
           console.error(`[files] ${err.message}`);
+          await ctx.reportError?.('files', err);
           notes.push(`Could not re-post your files for **${mw.name}** (${err.message}).`);
         }
       }
@@ -1306,14 +1309,17 @@ const handlers = {
     mw.pid = pid;
     mw.startedAt = new Date().toISOString();
     ctx.db.setMultiworld(mw.name, mw);
-    let hintNote = null;
+    // Start output is deliberately just the three things players need:
+    // where to connect, the hint cost, and who is in the game.
+    let hintLine = 'Hint cost: not set (server default).';
     if (mw.hintCost !== null && mw.hintCost !== undefined) {
       try {
-        const replies = await consoleFor(ctx, mw, `option hint_cost ${mw.hintCost}`);
-        hintNote = `Hint cost set to **${mw.hintCost}%** of a check.${serverReplies(replies)}`;
+        await consoleFor(ctx, mw, `option hint_cost ${mw.hintCost}`);
+        hintLine = `Hint cost: **${mw.hintCost}%** of a check.`;
       } catch (err) {
         console.error(`[hint_cost] ${err.message}`);
-        hintNote = `Could not set hint cost to ${mw.hintCost}% (${err.message}) — set it with /option option: hint_cost value: ${mw.hintCost}.`;
+        await ctx.reportError?.('hint_cost', err);
+        hintLine = `Hint cost: could not set to ${mw.hintCost}% (${err.message}) — set it with /option option: hint_cost value: ${mw.hintCost}.`;
       }
     }
     let fileNotes = [];
@@ -1321,13 +1327,15 @@ const handlers = {
       fileNotes = await sendPlayerFiles(ctx, mw);
     } catch (err) {
       console.error(`[files] ${err.message}`);
+      await ctx.reportError?.('files', err);
     }
+    const players = multiworldSlots(ctx.db, mw);
+    const playerList = players.length ? players : (gen?.players || []);
     return [
-      gen ? `Generated multiworld for **${mw.name}** (seed ${mw.seedNumber}, id ${mw.seed}; players: ${gen.players.join(', ')}; spoiler: \`${mw.spoiler}\`).` : null,
-      hintNote,
-      `Server for **${mw.name}** is running: \`${ctx.config.publicHost}:${port}\`${mw.password ? ' (password required)' : ' (no password)'}.`,
-      `Seed: ${mw.seedNumber ?? mw.seed ?? '?'}, log: \`${logFile}\``,
-      fileNotes.length ? `Player files posted in this channel:\n${fileNotes.map((n) => `• ${n}`).join('\n')}` : null,
+      `Server address: \`${ctx.config.publicHost}:${port}\`${mw.password ? ' (password required)' : ' (no password)'}.`,
+      hintLine,
+      `Players: ${playerList.join(', ') || '(none joined yet)'}.`,
+      fileNotes.length ? `Player files posted in this channel:\n${fileNotes.map((n) => `\u2022 ${n}`).join('\n')}` : null,
     ].filter(Boolean).join('\n');
   },
 

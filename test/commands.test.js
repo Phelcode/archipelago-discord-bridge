@@ -269,8 +269,9 @@ test('setup-multiworld stores hint_cost from the form and /start applies it on t
   };
   const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { multiworld: 'hint-game', action: 'start' } }));
   assert.deepEqual(consoleCalls, ['option hint_cost 20']);
-  assert.match(startOut, /Hint cost set to \*\*20%\*\*/);
-  assert.match(startOut, /Server: Set option hint_cost to 20/);
+  assert.match(startOut, /Hint cost: ..20%.. of a check/);
+  assert.match(startOut, /Server address: `ap.example.com:[0-9]+`/);
+  assert.match(startOut, /Players: Alice/);
 });
 
 test('setup-multiworld defaults hint_cost to null and rejects invalid values', async () => {
@@ -1003,8 +1004,8 @@ test('setup-multiworld modal stores name/password/seed; /start generates then ru
   startCtx.options = { game: 'modal-game' };
   const startOut = await handleCommand('multiworld', Object.assign(startCtx, { options: { ...startCtx.options, action: 'start' } }));
   assert.equal(generatedWith, 424242);
-  assert.match(startOut, /Generated multiworld/);
-  assert.match(startOut, /running/);
+  assert.match(startOut, /Server address: `ap.example.com:[0-9]+`/);
+  assert.match(startOut, /Players: Alice/);
   assert.equal(startCtx.db.getMultiworld('modal-game').status, 'running');
   assert.equal(startCtx.db.getMultiworld('modal-game').seedNumber, 424242);
 
@@ -1034,7 +1035,7 @@ test('/multiworld action: start reuses an existing generation', async () => {
   ctx.options = { multiworld: 'g' };
   const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
   assert.equal(genCalled, false);
-  assert.match(out, /running/);
+  assert.match(out, /Server address: `ap.example.com:[0-9]+`/);
   assert.doesNotMatch(out, /Generated multiworld/);
 });
 
@@ -1100,9 +1101,50 @@ test('/multiworld action: start with a zip that has no player files (or a broken
   };
   ctx.options = { multiworld: 'g' };
   const out = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
-  assert.match(out, /running/);
+  assert.match(out, /Server address: `ap.example.com:[0-9]+`/);
   assert.doesNotMatch(out, /Player files posted/);
   assert.equal(posts.length, 0);
+});
+
+test('player-file matching is identical for /multiworld start and /profile files: yes, whatever the extension', async () => {
+  const ctx = makeCtx({ userId: 'host-1' });
+  ctx.db.addHost('host-1');
+  const zip = path.join(ctx.config.dataDir, 'AP_9.zip');
+  fs.writeFileSync(zip, buildZip([
+    { name: 'AP_9_P1_Alice.apmc', data: Buffer.from('alice-apmc') },
+    { name: 'AP_9_P2_Bob.dat', data: Buffer.from('bob-data') }, // not a Minecraft file
+    { name: 'AP_9_Spoiler.txt', data: Buffer.from('spoiler') },
+    { name: 'data/multidata', data: Buffer.from('m') },
+  ]));
+  ctx.db.setMultiworld('g', { name: 'g', status: 'setup', multidata: zip, seed: '9', seedNumber: 9, userIds: ['user-1', 'user-2'] });
+  ctx.db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  ctx.db.setPlayer('user-2', { slot: 'Bob', game: 'OtherGame' });
+  const posts = [];
+  ctx.postToChannel = async (text, files) => { posts.push({ text, files }); return { attachments: new Map() }; };
+  ctx.ap = {
+    ...realAp,
+    startMultiworld: () => ({ pid: 1, logFile: '/tmp/l' }),
+    waitForPort: async () => true,
+    isServerProcessAlive: () => false,
+  };
+  ctx.options = { multiworld: 'g' };
+  const startOut = await handleCommand('multiworld', Object.assign(ctx, { options: { ...ctx.options, action: 'start' } }));
+  // start lists both players' files in the reply, whatever the extension
+  assert.match(startOut, /AP_9_P1_Alice\.apmc/);
+  assert.match(startOut, /AP_9_P2_Bob\.dat/);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].files.map((f) => f.name).sort(), ['AP_9_P1_Alice.apmc', 'AP_9_P2_Bob.dat']);
+
+  // /profile files: yes finds the same non-Minecraft file for its owner
+  posts.length = 0;
+  const bobCtx = makeCtx({ db: ctx.db, config: ctx.config, userId: 'user-2' });
+  bobCtx.postToChannel = ctx.postToChannel;
+  bobCtx.options = { files: true };
+  const profileOut = await handleCommand('profile', bobCtx);
+  assert.match(profileOut, /Re-posted your files for \*\*g\*\*/);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].files.map((f) => f.name), ['AP_9_P2_Bob.dat']);
+  assert.equal(posts[0].files[0].attachment.toString(), 'bob-data');
 });
 
 test('register does not post per-player files (they only exist after generation; start dumps them, /profile files: yes re-sends)', async () => {

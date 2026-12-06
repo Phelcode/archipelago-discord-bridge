@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/store.js';
 import { createDispatcher, chunkContent } from '../src/discord/dispatch.js';
+import { buildZip } from './zip.js';
 import { MODAL_REGISTER, MODAL_UPLOAD_APWORLD, MODAL_SETUP_MULTIWORLD, MODAL_APP_ADMIN, MODAL_MANAGE } from '../src/discord/commands.js';
 
 function makeConfig(overrides = {}) {
@@ -24,7 +25,7 @@ function makeConfig(overrides = {}) {
 function setup(overrides = {}, download) {
   const config = makeConfig(overrides.config || {});
   const db = overrides.db || new Store(path.join(config.dataDir, 'db.json'));
-  const dispatch = createDispatcher({ config, db, download: download || (async () => { throw new Error('no network in tests'); }) });
+  const dispatch = createDispatcher({ config, db, download: download || (async () => { throw new Error('no network in tests'); }), reportError: overrides.reportError });
   return { config, db, dispatch };
 }
 
@@ -356,12 +357,13 @@ test('non-command interactions are ignored', async () => {
   assert.deepEqual(calls, { reply: [], deferReply: [], editReply: [], followUp: [], showModal: [] });
 });
 
-test('UserError results in a ❌ editReply, unexpected errors in "Something went wrong"', async () => {
+test('UserError results in a ❌ editReply, unexpected errors in "Something went wrong" — both in codeblocks', async () => {
   const { dispatch } = setup();
   const stats = chat('stats', { options: [{ name: 'multiworld', type: 3, value: 'nope' }] });
   await dispatch(stats.interaction);
-  assert.match(stats.calls.editReply[0], /^❌ /);
+  assert.match(stats.calls.editReply[0], /^❌ ```\n/);
   assert.match(stats.calls.editReply[0], /Unknown multiworld/);
+  assert.match(stats.calls.editReply[0], /\n```$/);
 
   const boom = modal(MODAL_REGISTER, {
     fieldTypes: { yaml: { type: 19 } },
@@ -369,7 +371,46 @@ test('UserError results in a ❌ editReply, unexpected errors in "Something went
   });
   const { dispatch: dispatch2 } = setup({}, async () => { throw new Error('boom'); });
   await dispatch2(boom.interaction);
-  assert.match(boom.calls.editReply[0], /Something went wrong: boom/);
+  assert.match(boom.calls.editReply[0], /^❌ Something went wrong: ```\n/);
+  assert.match(boom.calls.editReply[0], /\nboom\n```$/);
+});
+
+test('unexpected interaction errors are also sent to the error reporter; UserErrors are not', async () => {
+  const reported = [];
+  const { dispatch } = setup({ reportError: async (scope, err) => { reported.push([scope, err]); } });
+  const stats = chat('stats', { options: [{ name: 'multiworld', type: 3, value: 'nope' }] });
+  await dispatch(stats.interaction);
+  assert.equal(reported.length, 0); // handled UserError: reply only, no error report
+
+  const boom = modal(MODAL_REGISTER, {
+    fieldTypes: { yaml: { type: 19 } },
+    uploadedFiles: { yaml: new Map([['a1', { id: 'a1', name: 'x.yaml', size: 3, url: 'u' }]]) },
+  });
+  const { dispatch: dispatch2 } = setup({ reportError: async (scope, err) => { reported.push([scope, err]); } }, async () => { throw new Error('boom'); });
+  await dispatch2(boom.interaction);
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0][0], 'interaction');
+  assert.equal(reported[0][1].message, 'boom');
+});
+
+test('per-player files work over DM: interaction.channel null falls back to fetching channelId', async () => {
+  const config = makeConfig();
+  const db = new Store(path.join(config.dataDir, 'db.json'));
+  const zip = path.join(config.dataDir, 'AP_9.zip');
+  fs.writeFileSync(zip, buildZip([{ name: 'AP_9_P1_Alice.apmc', data: Buffer.from('apmc!') }]));
+  db.setMultiworld('g', { name: 'g', status: 'running', multidata: zip, seed: '9', seedNumber: 9, userIds: ['user-1'] });
+  db.setPlayer('user-1', { slot: 'Alice', game: 'Minecraft' });
+  const dmPosts = [];
+  const client = { channels: { fetch: async (id) => ({ send: async (p) => { dmPosts.push({ id, p }); return { attachments: new Map() }; } }) } };
+  const dispatch = createDispatcher({ config, db, client });
+  const { interaction, calls } = chat('profile', { options: [{ name: 'files', type: 5, value: true }] });
+  interaction.channel = null; // DM interactions can arrive without a channel object
+  interaction.channelId = 'dm-1';
+  await dispatch(interaction);
+  assert.equal(dmPosts.length, 1);
+  assert.equal(dmPosts[0].id, 'dm-1');
+  assert.equal(dmPosts[0].p.files[0].name, 'AP_9_P1_Alice.apmc');
+  assert.match(calls.editReply[0], /Re-posted your files for \*\*g\*\*/);
 });
 
 test('long replies are chunked: one editReply plus followUps', async () => {

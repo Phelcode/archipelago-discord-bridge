@@ -8,7 +8,7 @@ import { userIdsOf } from './store.js';
 // notices in mw. DMs blocked players only for items sent after their
 // last-received cursor (the same list /received shows and advances), so
 // blocking never replays old sends.
-export async function pollRunningMultiworlds(config, db, apImpl, notify) {
+export async function pollRunningMultiworlds(config, db, apImpl, notify, reportError = async () => {}) {
   for (const mw of db.listMultiworlds()) {
     if (mw.status !== 'running' || !apImpl.isServerProcessAlive(mw)) continue;
     const blocked = userIdsOf(mw)
@@ -44,6 +44,7 @@ export async function pollRunningMultiworlds(config, db, apImpl, notify) {
       for (const s of mine.slice(seen)) {
         await notify(id, `\ud83d\udd14 You are marked blocked — **${s.sender}** sent you **${s.item}** (found at ${s.location}) in multiworld **${mw.name}**${s.at ? ` — ${s.at}` : ''}.`).catch((err) => {
           console.error(`[watch] could not DM ${id}: ${err.message}`);
+          reportError('watch DM', err);
         });
       }
       if (cursor !== mine.length) {
@@ -53,9 +54,12 @@ export async function pollRunningMultiworlds(config, db, apImpl, notify) {
   }
 }
 
-export function startWatcher(config, db, apImpl, notify, intervalMs = config.watchIntervalMs || 30000) {
+export function startWatcher(config, db, apImpl, notify, intervalMs = config.watchIntervalMs || 30000, reportError = async () => {}) {
   const timer = setInterval(() => {
-    pollRunningMultiworlds(config, db, apImpl, notify).catch((err) => console.error('[watch] tick failed:', err.message));
+    pollRunningMultiworlds(config, db, apImpl, notify, reportError).catch((err) => {
+      console.error('[watch] tick failed:', err.message);
+      return reportError('watch tick', err);
+    });
   }, intervalMs);
   if (timer.unref) timer.unref();
   return () => clearInterval(timer);

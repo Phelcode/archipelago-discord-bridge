@@ -29,7 +29,7 @@ export function chunkText(text, max = 1900) {
   return chunks;
 }
 
-export async function pollLogFeed(config, db, apImpl, post, state = {}) {
+export async function pollLogFeed(config, db, apImpl, post, state = {}, reportError = async () => {}) {
   if (!config.logChannelId) return;
   // A channel the bot cannot access (Missing Access, 50001) is retried once
   // per change, not per tick: pause the feed for it until the channel is
@@ -50,6 +50,7 @@ export async function pollLogFeed(config, db, apImpl, post, state = {}) {
           'Feed paused for this channel until it is changed via /app-admin; pending lines are kept (offset not advanced).');
       } else {
         console.error(`[logfeed] could not post the connect announcement to the log channel: ${err.message}`);
+        reportError('logfeed', err);
       }
       return;
     }
@@ -98,6 +99,7 @@ export async function pollLogFeed(config, db, apImpl, post, state = {}) {
           return;
         }
         console.error(`[logfeed] could not post to the log channel for "${mw.name}": ${err.message}`);
+        reportError('logfeed', err);
         continue; // keep the offset: these lines are retried on the next tick
       }
     }
@@ -106,13 +108,16 @@ export async function pollLogFeed(config, db, apImpl, post, state = {}) {
   }
 }
 
-export function startLogFeed(config, db, apImpl, post, intervalMs = config.watchIntervalMs || 30000) {
+export function startLogFeed(config, db, apImpl, post, intervalMs = config.watchIntervalMs || 30000, reportError = async () => {}) {
   // The timer always runs; pollLogFeed no-ops while no log channel is set, so
   // a channel configured later (/app-admin) is picked up live. `state` carries
   // the paused-channel marker across ticks.
   const state = {};
   const timer = setInterval(() => {
-    pollLogFeed(config, db, apImpl, post, state).catch((err) => console.error('[logfeed] tick failed:', err.message));
+    pollLogFeed(config, db, apImpl, post, state, reportError).catch((err) => {
+      console.error('[logfeed] tick failed:', err.message);
+      return reportError('logfeed tick', err);
+    });
   }, intervalMs);
   if (timer.unref) timer.unref();
   return () => clearInterval(timer);
