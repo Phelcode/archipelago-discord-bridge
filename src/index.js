@@ -8,7 +8,13 @@ import { createDiscordClient } from './discord/client.js';
 import { scheduleCommandRegistration, COMMAND_DEFINITIONS } from './discord/commands.js';
 import { startWatcher } from './watcher.js';
 import { startLogFeed } from './logfeed.js';
+import { createErrorReporter } from './report.js';
 import * as ap from './ap/manager.js';
+
+// Set in main() once a log-channel poster exists; until then error reporting
+// is a console-only no-op. Errors are posted to the log channel (when
+// configured) in a codeblock — see src/report.js.
+let reportError = async () => {};
 
 function createHealthServer(config) {
   const server = http.createServer((req, res) => {
@@ -31,7 +37,7 @@ function createHealthServer(config) {
 // their Archipelago server is spawned again (reusing the existing multiworld)
 // on their assigned port or the next free one. Games stuck in 'generating', or
 // running without a multiworld, are marked stopped.
-export async function restartRunningMultiworlds(config, db, apImpl = ap) {
+export async function restartRunningMultiworlds(config, db, apImpl = ap, report = async () => {}) {
   for (const mw of db.listMultiworlds()) {
     if (mw.status === 'generating') {
       mw.status = 'stopped';
@@ -63,6 +69,7 @@ export async function restartRunningMultiworlds(config, db, apImpl = ap) {
       console.log(`[boot] restarted running multiworld "${mw.name}" on ${config.publicHost}:${port}`);
     } catch (err) {
       try { apImpl.stopMultiworld(config, mw); } catch { /* already dead */ }
+      await report('boot', err);
       mw.status = 'stopped';
       db.setMultiworld(mw.name, mw);
       console.error(`[boot] failed to restart multiworld "${mw.name}": ${err.message}`);
@@ -72,30 +79,7 @@ export async function restartRunningMultiworlds(config, db, apImpl = ap) {
 
 async function main() {
   const config = loadConfig();
-  try {
-    if (await ap.ensureApRequirements(config)) {
-      console.log('[boot] Archipelago venv synced with docker/requirements-ap.txt');
-    }
-  } catch (err) {
-    console.error(`[boot] failed to sync Archipelago venv with docker/requirements-ap.txt: ${err.message}`);
-  }
-  const db = new Store(path.join(config.dataDir, 'db.json'));
-  // Settings saved via /app-admin override the env-based config at runtime.
-  const settings = db.getSettings();
-  if (Array.isArray(settings.guildIds) && settings.guildIds.length) config.discordGuildIds = settings.guildIds;
-  if (settings.logChannelId) config.logChannelId = settings.logChannelId;
-  await restartRunningMultiworlds(config, db);
-  const client = createDiscordClient({ config, db });
-  client.once(Events.ClientReady, (readyClient) => {
-    scheduleCommandRegistration(readyClient, config, { guildIds: config.discordGuildIds, definitions: COMMAND_DEFINITIONS });
-  });
-  createHealthServer(config);
-  await client.login(config.discordToken);
-  startWatcher(config, db, ap, (userId, text) => client.users.send(userId, text), config.watchIntervalMs);
-  console.log(`[watch] polling running games every ${config.watchIntervalMs}ms for blocked-player item DMs`);
-  // The log feed timer always runs; pollLogFeed no-ops until a log channel is
-  // configured (/app-admin, persisted in the db), so changing it via
-  // /app-admin takes effect without a restart.
+  let client; // assigned once the gateway client exists
   const postToLogChannel = async (text) => {
     const channel = await client.channels.fetch(config.logChannelId);
     if (!channel || typeof channel.send !== 'function') {
@@ -103,13 +87,40 @@ async function main() {
     }
     await channel.send(text);
   };
-  startLogFeed(config, db, ap, postToLogChannel, config.watchIntervalMs);
+  reportError = createErrorReporter({ config, post: postToLogChannel });
+  try {
+    if (await ap.ensureApRequirements(config)) {
+      console.log('[boot] Archipelago venv synced with docker/requirements-ap.txt');
+    }
+  } catch (err) {
+    console.error(`[boot] failed to sync Archipelago venv with docker/requirements-ap.txt: ${err.message}`);
+    await reportError('boot', err);
+  }
+  const db = new Store(path.join(config.dataDir, 'db.json'));
+  // Settings saved via /app-admin override the env-based config at runtime.
+  const settings = db.getSettings();
+  if (Array.isArray(settings.guildIds) && settings.guildIds.length) config.discordGuildIds = settings.guildIds;
+  if (settings.logChannelId) config.logChannelId = settings.logChannelId;
+  await restartRunningMultiworlds(config, db, ap, reportError);
+  client = createDiscordClient({ config, db, reportError });
+  client.once(Events.ClientReady, (readyClient) => {
+    scheduleCommandRegistration(readyClient, config, { guildIds: config.discordGuildIds, definitions: COMMAND_DEFINITIONS });
+  });
+  createHealthServer(config);
+  await client.login(config.discordToken);
+  startWatcher(config, db, ap, (userId, text) => client.users.send(userId, text), config.watchIntervalMs, reportError);
+  console.log(`[watch] polling running games every ${config.watchIntervalMs}ms for blocked-player item DMs`);
+  // The log feed timer always runs; pollLogFeed no-ops until a log channel is
+  // configured (/app-admin, persisted in the db), so changing it via
+  // /app-admin takes effect without a restart.
+  startLogFeed(config, db, ap, postToLogChannel, config.watchIntervalMs, reportError);
   console.log(`[logfeed] running every ${config.watchIntervalMs}ms; posting item sends to log channel ${config.logChannelId || '(none configured)'}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
-  main().catch((err) => {
+  main().catch(async (err) => {
     console.error(err);
+    await reportError('boot', err);
     process.exit(1);
   });
 }

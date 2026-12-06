@@ -1,5 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import { canHost, isOwner } from './permissions.js';
+import { codeBlock } from '../report.js';
 import {
   PERMISSIONS, EPHEMERAL_COMMANDS, ALWAYS_MODAL, MODAL_PERMISSIONS, MODAL_REGISTER, MODAL_APP_ADMIN,
   handleCommand, handleModal, UserError,
@@ -56,11 +57,11 @@ export function chunkContent(text, max = 1900) {
 // postToChannel posts into the channel the interaction came from (used for
 // per-player files from the generated zip, e.g. Minecraft's .apmc — a DM
 // would fail for users who never opened a DM with the app).
-function interactionToCtx(interaction, { config, db, download, client }) {
+function interactionToCtx(interaction, { config, db, download, client, reportError }) {
   const userId = interaction.user?.id || interaction.member?.user?.id;
   const userName = interaction.user?.username || interaction.member?.user?.username || userId;
   const ctx = {
-    config, db, userId, userName, download, client,
+    config, db, userId, userName, download, client, reportError,
     postToChannel: interaction.channel
       ? (text, files) => interaction.channel.send(files?.length ? { content: text, files } : text)
       : null,
@@ -109,7 +110,7 @@ function interactionToCtx(interaction, { config, db, download, client }) {
   return ctx;
 }
 
-async function finishWithResult(interaction, ctx, produce) {
+async function finishWithResult(interaction, ctx, produce, reportError) {
   try {
     const content = String(await produce(ctx));
     const chunks = chunkContent(content);
@@ -119,16 +120,19 @@ async function finishWithResult(interaction, ctx, produce) {
       await interaction.followUp({ content: chunk, ...followOpts });
     }
   } catch (err) {
+    // Error text goes in a codeblock so multi-line messages (log tails, stack
+    // fragments) render verbatim instead of breaking the reply's markdown.
     if (err instanceof UserError) {
-      await interaction.editReply(`❌ ${err.message}`);
+      await interaction.editReply(`❌ ${codeBlock(err.message)}`);
     } else {
       console.error('Interaction handling failed:', err);
-      await interaction.editReply(`❌ Something went wrong: ${err.message}`).catch(() => {});
+      await reportError('interaction', err);
+      await interaction.editReply(`❌ Something went wrong: ${codeBlock(err.message)}`).catch(() => {});
     }
   }
 }
 
-export function createDispatcher({ config, db, download = downloadAttachment, client = null }) {
+export function createDispatcher({ config, db, download = downloadAttachment, client = null, reportError = async () => {} }) {
   return async function dispatch(interaction) {
     const userId = interaction.user?.id || interaction.member?.user?.id;
     // "private responses" preference makes every reply ephemeral for that user
@@ -151,10 +155,10 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
       }
       const ephemeral = wantsPrivate || customId === MODAL_REGISTER || customId === MODAL_APP_ADMIN;
       await interaction.deferReply(ephemeralOpts(ephemeral));
-      const ctx = interactionToCtx(interaction, { config, db, download, client });
+      const ctx = interactionToCtx(interaction, { config, db, download, client, reportError });
       ctx.modalCustomId = customId;
       Object.assign(ctx.options, carriedOptions);
-      await finishWithResult(interaction, ctx, (c) => handleModal(customId, c));
+      await finishWithResult(interaction, ctx, (c) => handleModal(customId, c), reportError);
       return;
     }
 
@@ -190,7 +194,7 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
     if (ALWAYS_MODAL[name]) {
       const modal = ALWAYS_MODAL[name]({ config, db });
       const baseId = modal.toJSON().custom_id;
-      const { options } = interactionToCtx(interaction, { config, db, download, client });
+      const { options } = interactionToCtx(interaction, { config, db, download, client, reportError });
       const customId = encodeModalCustomId(baseId, options);
       if (customId !== baseId) modal.setCustomId(customId);
       await interaction.showModal(modal);
@@ -198,7 +202,7 @@ export function createDispatcher({ config, db, download = downloadAttachment, cl
     }
     const ephemeral = wantsPrivate || EPHEMERAL_COMMANDS.has(name);
     await interaction.deferReply(ephemeralOpts(ephemeral));
-    const ctx = interactionToCtx(interaction, { config, db, download, client });
-    await finishWithResult(interaction, ctx, (c) => handleCommand(name, c));
+    const ctx = interactionToCtx(interaction, { config, db, download, client, reportError });
+    await finishWithResult(interaction, ctx, (c) => handleCommand(name, c), reportError);
   };
 }

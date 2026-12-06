@@ -673,6 +673,7 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
     files = ctx.ap.extractPlayerFiles(mw.multidata, path.join(ctx.ap.multiworldDir(ctx.config, mw), 'player-files'));
   } catch (err) {
     console.error(`[files] could not extract player files from ${mw.multidata}: ${err.message}`);
+    await ctx.reportError?.('files', err);
     return notes;
   }
   // zip entries are named AP_<seed>_P<n>_<playerName>.<ext>; the player name
@@ -707,6 +708,7 @@ async function sendPlayerFiles(ctx, mw, onlyUserId = null) {
       for (const a of msg?.attachments?.values?.() ?? []) if (a?.url) postedUrls.set(a.name, a.url);
     } catch (err) {
       console.error(`[files] posting player files failed: ${err.message}`);
+      await ctx.reportError?.('files', err);
       notes.push(`could not post player files (${err.message})`);
     }
   }
@@ -1011,6 +1013,7 @@ const handlers = {
             : `No per-player files found for you in **${mw.name}** (only some games, e.g. Minecraft, produce them).`);
         } catch (err) {
           console.error(`[files] ${err.message}`);
+          await ctx.reportError?.('files', err);
           notes.push(`Could not re-post your files for **${mw.name}** (${err.message}).`);
         }
       }
@@ -1313,6 +1316,7 @@ const handlers = {
         hintNote = `Hint cost set to **${mw.hintCost}%** of a check.${serverReplies(replies)}`;
       } catch (err) {
         console.error(`[hint_cost] ${err.message}`);
+        await ctx.reportError?.('hint_cost', err);
         hintNote = `Could not set hint cost to ${mw.hintCost}% (${err.message}) — set it with /option option: hint_cost value: ${mw.hintCost}.`;
       }
     }
@@ -1321,6 +1325,7 @@ const handlers = {
       fileNotes = await sendPlayerFiles(ctx, mw);
     } catch (err) {
       console.error(`[files] ${err.message}`);
+      await ctx.reportError?.('files', err);
     }
     return [
       gen ? `Generated multiworld for **${mw.name}** (seed ${mw.seedNumber}, id ${mw.seed}; players: ${gen.players.join(', ')}; spoiler: \`${mw.spoiler}\`).` : null,

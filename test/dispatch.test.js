@@ -24,7 +24,7 @@ function makeConfig(overrides = {}) {
 function setup(overrides = {}, download) {
   const config = makeConfig(overrides.config || {});
   const db = overrides.db || new Store(path.join(config.dataDir, 'db.json'));
-  const dispatch = createDispatcher({ config, db, download: download || (async () => { throw new Error('no network in tests'); }) });
+  const dispatch = createDispatcher({ config, db, download: download || (async () => { throw new Error('no network in tests'); }), reportError: overrides.reportError });
   return { config, db, dispatch };
 }
 
@@ -356,12 +356,13 @@ test('non-command interactions are ignored', async () => {
   assert.deepEqual(calls, { reply: [], deferReply: [], editReply: [], followUp: [], showModal: [] });
 });
 
-test('UserError results in a ❌ editReply, unexpected errors in "Something went wrong"', async () => {
+test('UserError results in a ❌ editReply, unexpected errors in "Something went wrong" — both in codeblocks', async () => {
   const { dispatch } = setup();
   const stats = chat('stats', { options: [{ name: 'multiworld', type: 3, value: 'nope' }] });
   await dispatch(stats.interaction);
-  assert.match(stats.calls.editReply[0], /^❌ /);
+  assert.match(stats.calls.editReply[0], /^❌ ```\n/);
   assert.match(stats.calls.editReply[0], /Unknown multiworld/);
+  assert.match(stats.calls.editReply[0], /\n```$/);
 
   const boom = modal(MODAL_REGISTER, {
     fieldTypes: { yaml: { type: 19 } },
@@ -369,7 +370,26 @@ test('UserError results in a ❌ editReply, unexpected errors in "Something went
   });
   const { dispatch: dispatch2 } = setup({}, async () => { throw new Error('boom'); });
   await dispatch2(boom.interaction);
-  assert.match(boom.calls.editReply[0], /Something went wrong: boom/);
+  assert.match(boom.calls.editReply[0], /^❌ Something went wrong: ```\n/);
+  assert.match(boom.calls.editReply[0], /\nboom\n```$/);
+});
+
+test('unexpected interaction errors are also sent to the error reporter; UserErrors are not', async () => {
+  const reported = [];
+  const { dispatch } = setup({ reportError: async (scope, err) => { reported.push([scope, err]); } });
+  const stats = chat('stats', { options: [{ name: 'multiworld', type: 3, value: 'nope' }] });
+  await dispatch(stats.interaction);
+  assert.equal(reported.length, 0); // handled UserError: reply only, no error report
+
+  const boom = modal(MODAL_REGISTER, {
+    fieldTypes: { yaml: { type: 19 } },
+    uploadedFiles: { yaml: new Map([['a1', { id: 'a1', name: 'x.yaml', size: 3, url: 'u' }]]) },
+  });
+  const { dispatch: dispatch2 } = setup({ reportError: async (scope, err) => { reported.push([scope, err]); } }, async () => { throw new Error('boom'); });
+  await dispatch2(boom.interaction);
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0][0], 'interaction');
+  assert.equal(reported[0][1].message, 'boom');
 });
 
 test('long replies are chunked: one editReply plus followUps', async () => {
