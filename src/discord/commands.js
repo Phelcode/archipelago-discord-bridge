@@ -1322,8 +1322,9 @@ const handlers = {
         hintLine = `Hint cost: could not set to ${mw.hintCost}% (${err.message}) — set it with /option option: hint_cost value: ${mw.hintCost}.`;
       }
     }
+    let fileNotes = [];
     try {
-      await sendPlayerFiles(ctx, mw);
+      fileNotes = await sendPlayerFiles(ctx, mw);
     } catch (err) {
       console.error(`[files] ${err.message}`);
       await ctx.reportError?.('files', err);
@@ -1334,7 +1335,8 @@ const handlers = {
       `Server address: \`${ctx.config.publicHost}:${port}\`${mw.password ? ' (password required)' : ' (no password)'}.`,
       hintLine,
       `Players: ${playerList.join(', ') || '(none joined yet)'}.`,
-    ].join('\n');
+      fileNotes.length ? `Player files posted in this channel:\n${fileNotes.map((n) => `\u2022 ${n}`).join('\n')}` : null,
+    ].filter(Boolean).join('\n');
   },
 
   async stop(ctx) {
